@@ -285,7 +285,9 @@ export default function Inventory() {
             const badge = level === "out" ? { text: "Sold out", cls: "is-sold" } : level === "low" ? { text: "Low stock", cls: "is-low" } : level === "ok" ? { text: "In stock", cls: "is-ok" } : null;
             return (
               <button key={p.id} type="button" className="ui-product-card" aria-label={`Edit ${p.item_name}`} onClick={() => setEditing({ product: p })}>
-                <span className="ui-product-photo" aria-hidden="true">{p.item_name.trim().charAt(0).toUpperCase() || "?"}</span>
+                {p.image_url
+                  ? <img className="ui-product-photo object-cover" src={p.image_url} alt="" loading="lazy" />
+                  : <span className="ui-product-photo" aria-hidden="true">{p.item_name.trim().charAt(0).toUpperCase() || "?"}</span>}
                 <span className="ui-product-name">{p.item_name}</span>
                 <span className="ui-product-price">{money(p.price)}</span>
                 <span className="ui-product-stock">{level === "untracked" ? "Not tracked" : `${p.stock} in stock`}</span>
@@ -308,7 +310,12 @@ export default function Inventory() {
                 return (
                   <tr key={p.id} tabIndex={0} aria-label={`Edit ${p.item_name}`} onClick={() => setEditing({ product: p })}
                     onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setEditing({ product: p })}>
-                    <td className="font-semibold">{p.item_name}</td>
+                    <td className="font-semibold">
+                      <span className="inline-flex items-center gap-2">
+                        {p.image_url && <img src={p.image_url} alt="" width={32} height={32} loading="lazy" className="h-8 w-8 flex-shrink-0 rounded-md object-cover" />}
+                        {p.item_name}
+                      </span>
+                    </td>
                     <td><span className={`inventory-status ${level === "out" ? "out" : level === "low" ? "low" : ""}`}>
                       {level === "out" ? "Out of stock" : level === "low" ? "Low stock" : "In stock"}</span></td>
                     <td>{level === "untracked" ? "Not tracked" : <>{p.stock} in stock<span className="block text-[10px] text-slate-500">Alert at {threshold(p)}</span></>}</td>

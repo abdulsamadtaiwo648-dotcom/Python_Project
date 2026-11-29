@@ -94,6 +94,8 @@ def serialize_preset(row):
         "bulk_price": float(bulk_price) if has_bulk else None,
         "low_stock_threshold": int(item["low_stock_threshold"])
         if item.get("low_stock_threshold") is not None else DEFAULT_LOW_STOCK_THRESHOLD,
+        # The product photo, set from the Website builder. Empty when there is none.
+        "image_url": item.get("image_url") or "",
     }
 
 
