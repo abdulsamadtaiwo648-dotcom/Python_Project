@@ -1,7 +1,6 @@
 """FastAPI application: JSON API, server-rendered public pages, React app."""
 
 import logging
-import os
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -9,7 +8,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from server import websites
+from server import hosting, websites
 from server.database import get_db, init_db
 
 from . import core
@@ -127,7 +126,7 @@ def create_app() -> FastAPI:
             logging.exception("Health check could not reach the database")
             return JSONResponse({"status": "error", "database": "unreachable"}, status_code=503)
         return JSONResponse(
-            {"status": "ok", "version": settings.app_version, "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7]},
+            {"status": "ok", "version": settings.app_version, "commit": hosting.commit_short()},
             headers={"Cache-Control": "no-store"},
         )
 

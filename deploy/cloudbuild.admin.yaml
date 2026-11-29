@@ -1,0 +1,39 @@
+# Builds Dockerfile.admin and deploys it as the solobiz-admin Cloud Run service.
+# Cloud Run's `--source` deploy only reads a root Dockerfile, so the admin image is built here.
+#
+#   gcloud builds submit --config deploy/cloudbuild.admin.yaml \
+#     --substitutions=_TAG=$(git rev-parse --short HEAD) .
+#
+# Requires the Artifact Registry repository `solobiz` (see deploy/cloudrun.md, step 2).
+
+substitutions:
+  _REGION: europe-west1
+  _TAG: manual
+  _IMAGE: europe-west1-docker.pkg.dev/$PROJECT_ID/solobiz/admin:${_TAG}
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '-f', 'Dockerfile.admin', '-t', '${_IMAGE}', '.']
+  - name: gcr.io/cloud-builders/docker
+    args: ['push', '${_IMAGE}']
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - solobiz-admin
+      - --image=${_IMAGE}
+      - --region=${_REGION}
+      - --allow-unauthenticated
+      - --memory=512Mi
+      - --cpu=1
+      - --min-instances=0
+      - --max-instances=1
+      - --concurrency=20
+      - --timeout=60
+
+images:
+  - ${_IMAGE}
+
+options:
+  logging: CLOUD_LOGGING_ONLY

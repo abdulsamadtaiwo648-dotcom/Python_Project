@@ -6,6 +6,8 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
+from server import hosting
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CLIENT_ROOT = PROJECT_ROOT / "client"
 WEB_DIST = PROJECT_ROOT / "web" / "dist"
@@ -26,7 +28,7 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    hosted = bool(os.environ.get("DATABASE_URL") or os.environ.get("RENDER"))
+    hosted = hosting.hosted()
     key = (os.environ.get("SECRET_KEY") or "").strip()
     if not key:
         # Never fall back to a known key: anyone who knows it can forge session cookies.
@@ -40,12 +42,11 @@ def load_settings() -> Settings:
         logging.warning("SECRET_KEY is not set; using a random development key. Sessions will not survive a restart.")
     elif len(key) < 32:
         raise RuntimeError("SECRET_KEY must contain at least 32 characters.")
-    secure = os.environ.get("SESSION_COOKIE_SECURE")
     return Settings(
         secret_key=key,
         is_hosted=hosted,
-        secure_cookie=hosted if secure is None else _truthy(secure),
-        app_version=os.environ.get("APP_VERSION") or (os.environ.get("RENDER_GIT_COMMIT") or "")[:12] or "dev",
+        secure_cookie=hosting.cookie_secure(os.environ, "SESSION_COOKIE_SECURE"),
+        app_version=hosting.app_version(),
     )
 
 
