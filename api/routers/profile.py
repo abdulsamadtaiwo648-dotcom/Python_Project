@@ -96,6 +96,20 @@ def save_uploaded_logo(upload, user_id):
     return f"/media/{token}", None
 
 
+IDENTITY_MAX = 40
+IDENTITY_PATTERN = re.compile(r"^[A-Za-z0-9 .,/&()\-]*$")
+
+
+def identity_text(raw, label):
+    """An optional RC number or business ID for receipts: plain text up to 40 characters."""
+    value = str(raw or "").strip()
+    if len(value) > IDENTITY_MAX:
+        return "", f"{label} must be {IDENTITY_MAX} characters or fewer."
+    if not IDENTITY_PATTERN.match(value):
+        return "", f"{label} can only use letters, numbers and - / . , & ( )."
+    return value, None
+
+
 @router.post("/api/business_profile/request-otp")
 def request_profile_otp(request: Request, payload: Any = Body(None)):
     user_id = current_user_id(request)
@@ -156,6 +170,7 @@ def get_business_profile(request: Request):
             "profile": {
                 "company_name": "", "business_phone": "", "business_address": "",
                 "instagram_handle": "", "whatsapp_number": "", "store_policy": "",
+                "rc_number": "", "business_id": "",
                 "brand_color": "#1d4ed8", "logo_url": "", "store_slug": "",
                 "profile_updated_at": "", "profile_change_reason": "", "profile_change_note": ""
             }
@@ -173,6 +188,8 @@ def get_business_profile(request: Request):
             "instagram_handle": profile_dict.get("instagram_handle") or "",
             "whatsapp_number": profile_dict.get("whatsapp_number") or "",
             "store_policy": profile_dict.get("store_policy") or "",
+            "rc_number": profile_dict.get("rc_number") or "",
+            "business_id": profile_dict.get("business_id") or "",
             "brand_color": profile_dict.get("brand_color") or "#1d4ed8",
             "logo_url": profile_dict.get("logo_url") or "",
             "store_slug": profile_dict.get("store_slug") or "",
@@ -208,6 +225,11 @@ def _save_profile(user_id, data, logo):
         existing = db.execute("SELECT * FROM business_profiles WHERE user_id = ?", (user_id,)).fetchone()
     existing_dict = dict(existing) if existing else {}
 
+    rc_number, rc_error = identity_text(data.get("rc_number"), "RC number")
+    business_id, id_error = identity_text(data.get("business_id"), "Business ID")
+    if rc_error or id_error:
+        return jsonify({"status": "error", "message": rc_error or id_error}), 400
+
     next_profile = {
         "company_name": company_name,
         "business_phone": business_phone,
@@ -216,6 +238,8 @@ def _save_profile(user_id, data, logo):
         "whatsapp_number": str(data.get("whatsapp_number", "")).strip(),
         "store_policy": str(data.get("store_policy", "")).strip(),
         "brand_color": sanitize_brand_color(data.get("brand_color", "#1d4ed8")),
+        "rc_number": rc_number,
+        "business_id": business_id,
     }
     profile_changed = any(
         str(existing_dict.get(field) or ("#1d4ed8" if field == "brand_color" else "")) != value
@@ -326,12 +350,14 @@ def _save_profile(user_id, data, logo):
                 """UPDATE business_profiles
                    SET company_name=?, business_phone=?, business_address=?,
                        instagram_handle=?, whatsapp_number=?, store_policy=?,
+                       rc_number=?, business_id=?,
                        brand_color=?, logo_url=?, store_slug=?, profile_updated_at=?,
                        profile_change_reason=?, profile_change_note=?,
                        setup_completed_at=?, identity_changed_at=?, identity_change_reason=?
                    WHERE user_id=?""",
                 (company_name, business_phone, business_address,
                  instagram_handle, whatsapp_number, store_policy,
+                 rc_number, business_id,
                  brand_color, current_logo, store_slug,
                  profile_updated_at, profile_change_reason, profile_change_note,
                  setup_completed_at, identity_changed_at, identity_change_reason,
@@ -342,12 +368,12 @@ def _save_profile(user_id, data, logo):
             cursor = db.execute(
                 """INSERT INTO business_profiles
                    (user_id, company_name, business_phone, business_address, instagram_handle,
-                    whatsapp_number, store_policy, brand_color, logo_url, store_slug, profile_updated_at,
-                    profile_change_reason, profile_change_note, setup_completed_at, identity_changed_at,
-                    identity_change_reason)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    whatsapp_number, store_policy, rc_number, business_id, brand_color, logo_url, store_slug,
+                    profile_updated_at, profile_change_reason, profile_change_note, setup_completed_at,
+                    identity_changed_at, identity_change_reason)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (user_id, company_name, business_phone, business_address,
-                 instagram_handle, whatsapp_number, store_policy,
+                 instagram_handle, whatsapp_number, store_policy, rc_number, business_id,
                  brand_color, current_logo, store_slug, profile_updated_at,
                  profile_change_reason, profile_change_note, setup_completed_at, identity_changed_at,
                  identity_change_reason)

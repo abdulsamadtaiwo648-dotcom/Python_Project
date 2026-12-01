@@ -1181,6 +1181,21 @@ def _profile_lock():
         db.commit()
 
 
+def _receipt_identity():
+    """Migration 0014: the RC number and business ID printed on receipts. Both are optional text,
+    and neither is part of the profile lock, so they can be changed without a PIN."""
+    with get_db() as db:
+        if db.is_postgres:
+            db.execute("ALTER TABLE business_profiles ADD COLUMN IF NOT EXISTS rc_number TEXT")
+            db.execute("ALTER TABLE business_profiles ADD COLUMN IF NOT EXISTS business_id TEXT")
+        else:
+            existing = {row["name"] for row in db.execute("PRAGMA table_info(business_profiles)").fetchall()}
+            for column in ("rc_number", "business_id"):
+                if column not in existing:
+                    db.execute(f"ALTER TABLE business_profiles ADD COLUMN {column} TEXT")
+        db.commit()
+
+
 MIGRATIONS = [
     ("0001_baseline", _baseline_schema),
     ("0002_drop_floor_tables", _drop_floor_tables),
@@ -1194,6 +1209,7 @@ MIGRATIONS = [
     ("0011_account_flows", _account_flows),
     ("0012_import_batches", _import_batches),
     ("0013_profile_lock", _profile_lock),
+    ("0014_receipt_identity", _receipt_identity),
 ]
 
 _MIGRATION_LOCK_ID = 730001  # PostgreSQL advisory lock: one server migrates at a time

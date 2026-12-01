@@ -123,6 +123,8 @@ export interface BusinessProfile {
   brand_color: string;
   logo_url: string;
   store_slug: string;
+  rc_number?: string;
+  business_id?: string;
   profile_updated_at: string;
   profile_change_reason: string;
   profile_change_note: string;

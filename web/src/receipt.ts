@@ -51,6 +51,8 @@ const STYLE = `
   .meta { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0; }
   .meta dt { color: #475569; }
   .meta dd { margin: 0; text-align: right; }
+  .meta dd.ref { word-break: break-all; font-size: 11px; }
+  .section { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #475569; margin: 0 0 6px; }
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; font-size: 11px; font-weight: 600; color: #475569; text-transform: uppercase; padding: 0 0 4px; }
   th.num, td.num { text-align: right; }
@@ -78,7 +80,15 @@ export function buildReceiptHtml(r: ReceiptData, profile: BusinessProfile | null
     : "";
   const phone = profile?.business_phone ? `<p class="muted">${esc(profile.business_phone)}</p>` : "";
   const address = profile?.business_address ? `<p class="muted">${esc(profile.business_address)}</p>` : "";
+  // "RC 1234567" is shown as typed; a bare "1234567" gets the "RC No." label.
+  const rcText = (profile?.rc_number || "").trim();
+  const rcLabel = /^rc\b/i.test(rcText) ? rcText : `RC No. ${rcText}`;
+  const rcNumber = rcText ? `<p class="muted">${esc(rcLabel)}</p>` : "";
+  const businessId = profile?.business_id ? `<p class="muted">Business ID: ${esc(profile.business_id)}</p>` : "";
   const paymentMode = first.payment_mode || "Cash";
+  const reference = first.checkout_id
+    ? `<dt>Transaction ref</dt><dd class="ref">${esc(first.checkout_id)}</dd>`
+    : "";
   const rows = r.items.map((s) => `
       <tr>
         <td class="item">${esc(lineTitle(s))}</td>
@@ -105,6 +115,8 @@ export function buildReceiptHtml(r: ReceiptData, profile: BusinessProfile | null
     <p class="shop">${esc(profile?.company_name || "SoloBiz")}</p>
     ${address}
     ${phone}
+    ${rcNumber}
+    ${businessId}
     <p class="title">RECEIPT</p>
   </header>
   <hr class="rule">
@@ -112,7 +124,13 @@ export function buildReceiptHtml(r: ReceiptData, profile: BusinessProfile | null
     <dt>Receipt no.</dt><dd>${esc(first.receipt_id)}</dd>
     <dt>Date</dt><dd>${esc(dateTimeLabel(first.date))}</dd>
     <dt>Customer</dt><dd>${esc(first.customer_name || "Walk-in customer")}</dd>
-    <dt>Payment</dt><dd>${esc(paymentMode)}</dd>
+  </dl>
+  <hr class="rule">
+  <p class="section">Transaction details</p>
+  <dl class="meta">
+    <dt>Payment method</dt><dd>${esc(paymentMode)}</dd>
+    <dt>Items</dt><dd>${r.items.length}</dd>
+    ${reference}
   </dl>
   <hr class="rule">
   <table>

@@ -82,6 +82,34 @@ describe("receipt safety and missing details", () => {
     const html = buildReceiptHtml({ items: [sale({ customer_name: "", payment_mode: "" })], total: 5000, paid: 5000, owed: 0 }, null, options);
     assert.match(html, /Walk-in customer/);
     assert.match(html, /class="shop">SoloBiz</);
-    assert.match(html, /Payment<\/dt><dd>Cash</);
+    assert.match(html, /Payment method<\/dt><dd>Cash</);
+  });
+});
+
+describe("receipt identity and transaction details", () => {
+  test("the RC number and business ID print under the address when they are set", () => {
+    const html = buildReceiptHtml(owing, { ...profile, rc_number: "RC 1234567", business_id: "TIN-99887" } as BusinessProfile, options);
+    assert.match(html, /<p class="muted">RC 1234567<\/p>/);
+    assert.match(buildReceiptHtml(owing, { ...profile, rc_number: "1234567" } as BusinessProfile, options), /<p class="muted">RC No\. 1234567<\/p>/);
+    assert.match(html, /<p class="muted">Business ID: TIN-99887<\/p>/);
+  });
+
+  test("they are left off the receipt when they are not set", () => {
+    const html = buildReceiptHtml(owing, { ...profile, rc_number: "", business_id: undefined } as BusinessProfile, options);
+    assert.doesNotMatch(html, /RC No\./);
+    assert.doesNotMatch(html, /Business ID/);
+  });
+
+  test("the transaction details give the payment method, item count and transaction reference", () => {
+    const html = buildReceiptHtml({ items: [sale({ checkout_id: "CHK-42" }), sale({ id: 2, checkout_id: "CHK-42" })], total: 10000, paid: 10000, owed: 0 }, profile, options);
+    assert.match(html, /Transaction details/);
+    assert.match(html, /<dt>Payment method<\/dt><dd>Cash<\/dd>/);
+    assert.match(html, /<dt>Items<\/dt><dd>2<\/dd>/);
+    assert.match(html, /<dt>Transaction ref<\/dt><dd class="ref">CHK-42<\/dd>/);
+  });
+
+  test("a sale without a transaction reference leaves that line off", () => {
+    const html = buildReceiptHtml({ items: [sale({ checkout_id: null })], total: 5000, paid: 5000, owed: 0 }, profile, options);
+    assert.doesNotMatch(html, /Transaction ref/);
   });
 });
