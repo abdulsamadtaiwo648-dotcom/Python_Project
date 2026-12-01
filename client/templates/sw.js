@@ -14,7 +14,7 @@ const PRECACHE_ASSETS = [
   '/static/logo.svg',
   '/static/manifest.json',
   '/static/favicon.png',
-  '/static/tailwind.js',
+  '/static/tailwind.css',
   '/static/solobiz-ui.css'
 ];
 
