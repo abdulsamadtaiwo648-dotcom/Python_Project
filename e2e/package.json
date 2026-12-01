@@ -3,8 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node flows.e2e.mjs",
-    "test:legacy": "node app.e2e.mjs"
+    "test": "node flows.e2e.mjs && node money.e2e.mjs && node website.e2e.mjs && node staff.e2e.mjs"
   },
   "devDependencies": {
     "playwright": "^1.50.0"
