@@ -1,0 +1,87 @@
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { buildReceiptHtml, lineTitle } from "./receipt";
+import type { BusinessProfile, Sale } from "./types";
+
+const profile = {
+  company_name: "Ada Atelier",
+  business_phone: "+2348012345678",
+  business_address: "12 Market St, Yaba",
+  logo_url: "/media/logo123",
+} as BusinessProfile;
+
+function sale(over: Partial<Sale> = {}): Sale {
+  return {
+    id: 1, description: "Ankara bag", total_value: 5000, amount_paid: 1000, balance_owed: 4000,
+    customer_name: "Ada Okafor", payment_mode: "Cash", date: "2026-11-29 20:14", receipt_id: "REC-1",
+    checkout_id: "c1", checkout_line_id: "l1", inventory_item_id: 1, quantity: 1, unit_price: 5000,
+    sale_type: "unit", bundle_count: null, bundle_size: null, ...over,
+  } as Sale;
+}
+
+const owing = { items: [sale()], total: 5000, paid: 1000, owed: 4000 };
+const options = { branded: true, origin: "https://solobiz.dev" };
+
+describe("receipt lines", () => {
+  test("a unit line shows its quantity, unit price and amount under labelled columns", () => {
+    const html = buildReceiptHtml({ items: [sale({ quantity: 3, unit_price: 1500, total_value: 4500 })], total: 4500, paid: 4500, owed: 0 }, profile, options);
+    assert.match(html, /<th class="num">Qty<\/th><th class="num">Price<\/th><th class="num">Amount<\/th>/);
+    assert.match(html, /<td class="item">Ankara bag<\/td>\s*<td class="num">3<\/td>\s*<td class="num">₦1,500<\/td>\s*<td class="num">₦4,500<\/td>/);
+  });
+
+  test("a bulk line names the bundle and has no single unit price", () => {
+    const bulk = sale({ sale_type: "bulk", bundle_count: 2, bundle_size: 5, quantity: 10, unit_price: 0, total_value: 20000, description: "Jogger" });
+    assert.equal(lineTitle(bulk), "2 bulk x Jogger (5 pcs each)");
+    const html = buildReceiptHtml({ items: [bulk], total: 20000, paid: 20000, owed: 0 }, profile, options);
+    assert.match(html, /<td class="num">2 bulk<\/td>\s*<td class="num">—<\/td>/);
+  });
+
+  test("the totals are the ones the server sent, not recalculated", () => {
+    const html = buildReceiptHtml({ items: [sale()], total: 5000, paid: 1000, owed: 4000 }, profile, options);
+    assert.match(html, /<span>Total<\/span><span>₦5,000<\/span>/);
+    assert.match(html, /<span>Paid<\/span><span>₦1,000<\/span>/);
+    assert.match(html, /<span>Balance due<\/span><span>₦4,000<\/span>/);
+  });
+});
+
+describe("receipt footer", () => {
+  test("a fully paid sale says so instead of showing a balance", () => {
+    const html = buildReceiptHtml({ items: [sale({ amount_paid: 5000 })], total: 5000, paid: 5000, owed: 0 }, profile, options);
+    assert.match(html, /PAID IN FULL/);
+    assert.doesNotMatch(html, /Balance due/);
+  });
+
+  test("a branded receipt has the logo and no SoloBiz note; an unbranded one has the note", () => {
+    const branded = buildReceiptHtml(owing, profile, options);
+    assert.match(branded, /<img class="logo" src="https:\/\/solobiz\.dev\/media\/logo123"/);
+    assert.doesNotMatch(branded, /Receipt made with SoloBiz/);
+
+    const plain = buildReceiptHtml(owing, profile, { branded: false, origin: "https://solobiz.dev" });
+    assert.doesNotMatch(plain, /<img class="logo"/);
+    assert.match(plain, /Receipt made with SoloBiz/);
+  });
+
+  test("it always thanks the customer", () => {
+    assert.match(buildReceiptHtml(owing, profile, options), /Thank you for your business!/);
+  });
+});
+
+describe("receipt safety and missing details", () => {
+  test("names and addresses from users are escaped", () => {
+    const html = buildReceiptHtml({
+      items: [sale({ customer_name: "<img src=x onerror=alert(1)>", description: "<b>Bag</b>" })],
+      total: 5000, paid: 1000, owed: 4000,
+    }, { ...profile, company_name: "<script>x</script>" } as BusinessProfile, options);
+    assert.doesNotMatch(html, /<script>x<\/script>/);
+    assert.doesNotMatch(html, /<img src=x/);
+    assert.doesNotMatch(html, /<b>Bag<\/b>/);
+    assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
+  });
+
+  test("a sale with no customer name and no profile still prints", () => {
+    const html = buildReceiptHtml({ items: [sale({ customer_name: "", payment_mode: "" })], total: 5000, paid: 5000, owed: 0 }, null, options);
+    assert.match(html, /Walk-in customer/);
+    assert.match(html, /class="shop">SoloBiz</);
+    assert.match(html, /Payment<\/dt><dd>Cash</);
+  });
+});
