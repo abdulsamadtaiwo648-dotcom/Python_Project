@@ -24,7 +24,7 @@ export default function Profile() {
   const isOwnerAccount = !access || access.is_owner;
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [form, setForm] = useState({ company_name: "", business_phone: "", whatsapp_number: "", instagram_handle: "", business_address: "", store_policy: "", rc_number: "", business_id: "", reason: "", note: "" });
+  const [form, setForm] = useState({ company_name: "", business_phone: "", whatsapp_number: "", instagram_handle: "", business_address: "", store_policy: "", rc_number: "", reason: "", note: "" });
   const [logo, setLogo] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -45,7 +45,7 @@ export default function Profile() {
     setForm({
       company_name: p?.company_name ?? "", business_phone: p?.business_phone ?? "", whatsapp_number: p?.whatsapp_number ?? "",
       instagram_handle: p?.instagram_handle ?? "", business_address: p?.business_address ?? "", store_policy: p?.store_policy ?? "",
-      rc_number: p?.rc_number ?? "", business_id: p?.business_id ?? "",
+      rc_number: p?.rc_number ?? "",
       reason: "", note: "",
     });
     setLogo(null);
@@ -88,7 +88,6 @@ export default function Profile() {
     body.set("instagram_handle", form.instagram_handle.trim());
     body.set("store_policy", form.store_policy.trim());
     body.set("rc_number", form.rc_number.trim());
-    body.set("business_id", form.business_id.trim());
     body.set("brand_color", brand);
     body.set("profile_change_reason", form.reason);
     body.set("profile_change_note", form.note.trim());
@@ -266,12 +265,15 @@ export default function Profile() {
               </div>
               <div className="sb-field-row sb-field-row-stack">
                 <div className="sb-field">
-                  <label htmlFor="profile-rc-number">RC number <span className="sb-optional">(optional, printed on receipts)</span></label>
+                  <label htmlFor="profile-rc-number">RC number <span className="sb-optional">(if you have one, printed on receipts)</span></label>
                   <input id="profile-rc-number" maxLength={40} placeholder="RC 1234567" value={form.rc_number} onChange={set("rc_number")} />
                 </div>
                 <div className="sb-field">
-                  <label htmlFor="profile-business-id">Business ID <span className="sb-optional">(optional, printed on receipts)</span></label>
-                  <input id="profile-business-id" maxLength={40} placeholder="e.g. TIN or business number" value={form.business_id} onChange={set("business_id")} />
+                  <span className="ui-stat-label">Business ID</span>
+                  <p className="sb-help" id="profile-business-id">
+                    {p?.business_id ? <strong>{p.business_id}</strong> : "Created when you save your business details."}
+                    {" "}SoloBiz creates this for you and prints it on receipts.
+                  </p>
                 </div>
               </div>
               <div className="sb-field">

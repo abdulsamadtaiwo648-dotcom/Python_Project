@@ -88,10 +88,10 @@ describe("receipt safety and missing details", () => {
 
 describe("receipt identity and transaction details", () => {
   test("the RC number and business ID print under the address when they are set", () => {
-    const html = buildReceiptHtml(owing, { ...profile, rc_number: "RC 1234567", business_id: "TIN-99887" } as BusinessProfile, options);
+    const html = buildReceiptHtml(owing, { ...profile, rc_number: "RC 1234567", business_id: "SB-7KQ2M9XD" } as BusinessProfile, options);
     assert.match(html, /<p class="muted">RC 1234567<\/p>/);
     assert.match(buildReceiptHtml(owing, { ...profile, rc_number: "1234567" } as BusinessProfile, options), /<p class="muted">RC No\. 1234567<\/p>/);
-    assert.match(html, /<p class="muted">Business ID: TIN-99887<\/p>/);
+    assert.match(html, /<p class="muted">Business ID: SB-7KQ2M9XD<\/p>/);
   });
 
   test("they are left off the receipt when they are not set", () => {
