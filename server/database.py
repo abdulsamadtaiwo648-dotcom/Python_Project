@@ -1212,6 +1212,23 @@ def _receipt_identity():
         db.commit()
 
 
+def _receipt_proofs():
+    """Migration 0015: the signed proof of each receipt, issued the first time it is printed or
+    checked. Stored so every copy of a receipt carries the same code."""
+    with get_db() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS receipt_proofs (
+            user_id TEXT NOT NULL,
+            receipt_id TEXT NOT NULL,
+            business_id TEXT NOT NULL,
+            total_value TEXT NOT NULL,
+            issued_at TEXT NOT NULL,
+            code TEXT NOT NULL,
+            PRIMARY KEY (user_id, receipt_id)
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_receipt_proofs_business ON receipt_proofs(business_id, receipt_id)")
+        db.commit()
+
+
 MIGRATIONS = [
     ("0001_baseline", _baseline_schema),
     ("0002_drop_floor_tables", _drop_floor_tables),
@@ -1226,6 +1243,7 @@ MIGRATIONS = [
     ("0012_import_batches", _import_batches),
     ("0013_profile_lock", _profile_lock),
     ("0014_receipt_identity", _receipt_identity),
+    ("0015_receipt_proofs", _receipt_proofs),
 ]
 
 _MIGRATION_LOCK_ID = 730001  # PostgreSQL advisory lock: one server migrates at a time

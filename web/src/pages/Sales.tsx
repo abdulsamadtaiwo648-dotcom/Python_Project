@@ -10,6 +10,7 @@ import { dateTimeLabel, money, parseSaved, relativeDay } from "../format";
 import { dayOf } from "../analytics";
 import type { BusinessProfile, Sale } from "../types";
 import { buildReceiptHtml, lineTitle } from "../receipt";
+import { api } from "../api";
 import { useToast } from "../ui/Toast";
 import { FilterChips, SelectSheet } from "../ui";
 import Sheet from "../components/Sheet";
@@ -45,10 +46,26 @@ const saleDate = (v: string) => {
   return d ? dateTimeLabel(v) : v;
 };
 
-function printReceipt(r: Receipt, profile: BusinessProfile | null, branded: boolean) {
+/** The signed proof for a receipt from the server. Null when it is not available (offline, not yet synced). */
+async function fetchReceiptProof(r: Receipt): Promise<{ code: string; verifyPath: string } | null> {
+  // A sale saved on this device but not yet on the server has no proof yet.
+  if (r.items.some((s) => s.pending)) return null;
+  try {
+    const res = await api.get<{ proof: { code: string; verify_path: string } }>(`/api/receipts/${encodeURIComponent(r.items[0].receipt_id)}/proof`);
+    return { code: res.proof.code, verifyPath: res.proof.verify_path };
+  } catch {
+    return null;
+  }
+}
+
+async function printReceipt(r: Receipt, profile: BusinessProfile | null, branded: boolean) {
+  // Open the window straight away, from the tap itself, so the browser does not block it as a popup.
   const w = window.open("", "_blank", "width=420,height=640");
   if (!w) return;
-  w.document.write(buildReceiptHtml(r, profile, { branded, origin: window.location.origin }));
+  w.document.write('<!doctype html><title>Receipt</title><p style="font:14px system-ui;padding:24px">Preparing receipt…</p>');
+  const proof = await fetchReceiptProof(r);
+  w.document.open();
+  w.document.write(buildReceiptHtml(r, profile, { branded, origin: window.location.origin, proof }));
   w.document.close();
   w.focus();
   w.print();

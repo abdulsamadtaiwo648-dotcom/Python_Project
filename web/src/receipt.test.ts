@@ -113,3 +113,19 @@ describe("receipt identity and transaction details", () => {
     assert.doesNotMatch(html, /Transaction ref/);
   });
 });
+
+describe("receipt proof of authenticity", () => {
+  test("a receipt with a proof shows the code and where to verify it", () => {
+    const html = buildReceiptHtml(owing, profile, { ...options, proof: { code: "3F9A-0C1B-7E2D-44AB", verifyPath: "/verify/SB-7KQ2M9XD/REC-1" } });
+    assert.match(html, /Proof of authenticity/);
+    assert.match(html, /<p class="proof-code">3F9A-0C1B-7E2D-44AB<\/p>/);
+    assert.match(html, /<p class="verify-url">https:\/\/solobiz\.dev\/verify\/SB-7KQ2M9XD\/REC-1<\/p>/);
+    assert.doesNotMatch(html, /Not yet verified/);
+  });
+
+  test("a receipt without a proof says it is not yet verified", () => {
+    const html = buildReceiptHtml(owing, profile, { ...options, proof: null });
+    assert.match(html, /Not yet verified/);
+    assert.doesNotMatch(html, /<p class="proof-code">/);
+  });
+});

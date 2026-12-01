@@ -13,8 +13,10 @@ export interface ReceiptData {
 export interface ReceiptOptions {
   /** Business logo and no "made with SoloBiz" note: the owner's plan includes branding. */
   branded: boolean;
-  /** Where the logo is served from, e.g. window.location.origin. */
+  /** Where the logo is served from, and where the verify link points, e.g. window.location.origin. */
   origin: string;
+  /** SoloBiz's signed proof for this receipt, or null when it could not be issued (for example, the sale is not synced yet). */
+  proof?: { code: string; verifyPath: string } | null;
 }
 
 /** The item name as the receipt shows it. Bulk lines name the bundle. */
@@ -65,6 +67,10 @@ const STYLE = `
   .paid-in-full { font-weight: 700; letter-spacing: 0.08em; margin: 8px 0 0; }
   .thanks { margin: 12px 0 0; font-weight: 600; }
   .powered { margin-top: 10px; font-size: 11px; color: #94a3b8; }
+  .proof { margin-top: 4px; }
+  .proof-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; font-weight: 700; letter-spacing: 0.06em; margin: 2px 0 8px; }
+  .verify-url { font-size: 11px; word-break: break-all; margin: 2px 0 0; }
+  .unverified { font-size: 11px; color: #92400e; margin-top: 4px; }
 `;
 
 /**
@@ -99,6 +105,14 @@ export function buildReceiptHtml(r: ReceiptData, profile: BusinessProfile | null
   const balance = r.owed > 0
     ? `<div class="due"><span>Balance due</span><span>${esc(money(r.owed))}</span></div>`
     : `<p class="paid-in-full center">PAID IN FULL</p>`;
+  const proof = options.proof
+    ? `<div class="proof center">
+    <p class="section">Proof of authenticity</p>
+    <p class="proof-code">${esc(options.proof.code)}</p>
+    <p class="muted">Verify this receipt at</p>
+    <p class="verify-url">${esc(options.origin + options.proof.verifyPath)}</p>
+  </div>`
+    : `<p class="unverified center">Not yet verified. Print this receipt again once you are online to add the proof code.</p>`;
   const powered = options.branded ? "" : `<p class="powered center">Receipt made with SoloBiz</p>`;
 
   return `<!doctype html>
@@ -146,6 +160,8 @@ export function buildReceiptHtml(r: ReceiptData, profile: BusinessProfile | null
   </div>
   <hr class="rule">
   <p class="thanks center">Thank you for your business!</p>
+  <hr class="rule">
+  ${proof}
   ${powered}
 </div>
 </body>
