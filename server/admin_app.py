@@ -608,6 +608,8 @@ def user_detail(admin, user_id):
         }
         if tab == "overview":
             context["complimentary"] = complimentary.row_for(db, user_id)
+            if context["complimentary"] and context["complimentary"].get("complimentary_until"):
+                context["complimentary_day"] = complimentary.lagos_day(context["complimentary"]["complimentary_until"])
             context["today"] = complimentary.lagos_today().isoformat()
             context["default_until"] = (complimentary.lagos_today() + timedelta(days=complimentary.DEFAULT_DAYS)).isoformat()
             context["max_until"] = (complimentary.lagos_today() + timedelta(days=complimentary.MAX_DAYS)).isoformat()

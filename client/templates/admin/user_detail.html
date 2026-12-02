@@ -58,7 +58,7 @@
 
     <h2 style="margin-top:28px">Complimentary Pro</h2>
     {% if complimentary and complimentary.complimentary_until %}
-      <p class="summary">Pro is free for this business until <strong>{{ complimentary.complimentary_until|short_time }}</strong> (Lagos). Reason: {{ complimentary.complimentary_reason or 'not given' }}.</p>
+      <p class="summary">Pro is free for this business until <strong>{{ complimentary_day }}</strong> (Lagos time, the whole of that day). Reason: {{ complimentary.complimentary_reason or 'not given' }}.</p>
     {% else %}
       <p class="summary">This business is on its normal plan. Give Pro free until a date to unlock every Pro feature.</p>
     {% endif %}

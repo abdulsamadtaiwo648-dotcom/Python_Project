@@ -708,6 +708,16 @@ def test_support_gives_pro_until_a_date_and_the_audit_log_records_it(client):
     assert any(r["action"].startswith("gave complimentary Pro") and r["reason"] == "Pilot Dec 2026" for r in audit_rows())
 
 
+def test_the_card_shows_the_lagos_day_not_a_utc_time(client):
+    _give_biz_a_subscription()
+    sign_in(client, "owner@admin.test")
+    until = _complimentary.lagos_today() + timedelta(days=45)
+    post(client, "/users/biz-a/complimentary", {"until": until.isoformat(), "reason": "Pilot Dec 2026"})
+    html = client.get("/users/biz-a?tab=overview").get_data(as_text=True)
+    assert f"<strong>{until.isoformat()}</strong> (Lagos time" in html
+    assert "22:59" not in html
+
+
 def test_the_end_button_ends_it_and_is_audited(client):
     _give_biz_a_subscription()
     sign_in(client, "owner@admin.test")

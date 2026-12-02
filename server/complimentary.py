@@ -22,6 +22,11 @@ def lagos_today(now=None):
     return (now or datetime.now(timezone.utc)).astimezone(LAGOS).date()
 
 
+def lagos_day(stored: str) -> str:
+    """The Lagos calendar day (YYYY-MM-DD) that a stored end-of-day instant falls on."""
+    return datetime.fromisoformat(stored).astimezone(LAGOS).date().isoformat()
+
+
 def end_of_day(day: date) -> datetime:
     """The last moment of `day` in Lagos, as an aware UTC time."""
     return datetime.combine(day, time(23, 59, 59), LAGOS).astimezone(timezone.utc)
