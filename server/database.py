@@ -1229,6 +1229,19 @@ def _receipt_proofs():
         db.commit()
 
 
+def _sale_payment_accounts():
+    """Migration 0016: every sale payment has an account. A payment with none is put on the business's
+    default account, as it was before the owner could choose one. Safe to rerun: rows that already
+    have an account are not touched."""
+    with get_db() as db:
+        db.execute(
+            """UPDATE sale_payments SET account_id = (
+                   SELECT a.id FROM accounts a WHERE a.user_id = sale_payments.user_id AND a.is_default = 1)
+               WHERE account_id IS NULL"""
+        )
+        db.commit()
+
+
 MIGRATIONS = [
     ("0001_baseline", _baseline_schema),
     ("0002_drop_floor_tables", _drop_floor_tables),
@@ -1244,6 +1257,7 @@ MIGRATIONS = [
     ("0013_profile_lock", _profile_lock),
     ("0014_receipt_identity", _receipt_identity),
     ("0015_receipt_proofs", _receipt_proofs),
+    ("0016_sale_payment_accounts", _sale_payment_accounts),
 ]
 
 _MIGRATION_LOCK_ID = 730001  # PostgreSQL advisory lock: one server migrates at a time
