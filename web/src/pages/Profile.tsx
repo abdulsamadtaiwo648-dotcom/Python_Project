@@ -8,6 +8,7 @@ import { useSession } from "../session";
 import { clearDeviceData, signOutWarning } from "../offline";
 import type { BusinessProfile } from "../types";
 import { dateLabel } from "../format";
+import { complimentaryText } from "../complimentary";
 
 const REASONS: [string, string][] = [
   ["business_rebrand", "Business rebrand"], ["contact_update", "Contact information update"],
@@ -147,11 +148,11 @@ export default function Profile() {
       <div id="profile-account" className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="rounded-2xl bg-gradient-to-br from-blue-700 to-blue-900 p-6 text-white shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider text-blue-200">Current plan</p>
-          <p className="mt-2 text-2xl font-extrabold">{plan ? (plan.state === "trial" ? "Pro trial" : plan.plan_name) : "…"}</p>
+          <p className="mt-2 text-2xl font-extrabold">{plan ? (complimentaryText(plan)?.title ?? (plan.state === "trial" ? "Pro trial" : plan.plan_name)) : "…"}</p>
           <p className="mt-2 text-sm text-blue-100">
             {!plan ? "" :
               plan.state === "trial" ? `${plan.days_left} day${plan.days_left === 1 ? "" : "s"} left of your free Pro trial.` :
-              plan.state === "active" ? `Active until ${dateLabel(plan.ends_at, { day: "numeric", month: "long", year: "numeric" })}.` :
+              plan.state === "active" ? (complimentaryText(plan)?.line ?? `Active until ${dateLabel(plan.ends_at, { day: "numeric", month: "long", year: "numeric" })}.`) :
               plan.state === "grace" ? "Your renewal was not received. Renew to keep your plan." :
               "Upgrade for reports, a website, alerts and offline recording."}
           </p>

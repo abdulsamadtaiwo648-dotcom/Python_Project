@@ -165,6 +165,11 @@ export interface CurrentPlan {
   features: FeatureKey[];
   max_products: number | null;
   history_days: number | null;
+  /** Complimentary Pro: a grant from SoloBiz staff, active until complimentary_until. */
+  complimentary?: boolean;
+  complimentary_until?: string | null;
+  complimentary_days_left?: number | null;
+  complimentary_reminder?: boolean;
 }
 
 export interface Subscription {

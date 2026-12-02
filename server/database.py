@@ -1242,6 +1242,22 @@ def _sale_payment_accounts():
         db.commit()
 
 
+def _complimentary_pro():
+    """Migration 0017: the complimentary Pro grant on each subscription record. All four columns are
+    empty for every existing business, which means no grant. Safe to rerun."""
+    with get_db() as db:
+        if db.is_postgres:
+            for column in ("complimentary_until TEXT", "complimentary_reason TEXT",
+                           "complimentary_granted_at TEXT", "complimentary_granted_by TEXT"):
+                db.execute(f"ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS {column}")
+        else:
+            existing = {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)").fetchall()}
+            for column in ("complimentary_until", "complimentary_reason", "complimentary_granted_at", "complimentary_granted_by"):
+                if column not in existing:
+                    db.execute(f"ALTER TABLE subscriptions ADD COLUMN {column} TEXT")
+        db.commit()
+
+
 MIGRATIONS = [
     ("0001_baseline", _baseline_schema),
     ("0002_drop_floor_tables", _drop_floor_tables),
@@ -1258,6 +1274,7 @@ MIGRATIONS = [
     ("0014_receipt_identity", _receipt_identity),
     ("0015_receipt_proofs", _receipt_proofs),
     ("0016_sale_payment_accounts", _sale_payment_accounts),
+    ("0017_complimentary_pro", _complimentary_pro),
 ]
 
 _MIGRATION_LOCK_ID = 730001  # PostgreSQL advisory lock: one server migrates at a time

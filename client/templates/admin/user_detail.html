@@ -56,6 +56,40 @@
     <p class="notice">Your role cannot change account access.</p>
     {% endif %}
 
+    <h2 style="margin-top:28px">Complimentary Pro</h2>
+    {% if complimentary and complimentary.complimentary_until %}
+      <p class="summary">Pro is free for this business until <strong>{{ complimentary.complimentary_until|short_time }}</strong> (Lagos). Reason: {{ complimentary.complimentary_reason or 'not given' }}.</p>
+    {% else %}
+      <p class="summary">This business is on its normal plan. Give Pro free until a date to unlock every Pro feature.</p>
+    {% endif %}
+    {% if admin_role in ('Owner', 'Support') %}
+      {% if not complimentary %}
+        <p class="notice">This business has not signed in yet, so it has no subscription record. Pro can be given once it has signed in.</p>
+      {% else %}
+      <form class="inline-form" method="post" action="{{ url_for('give_complimentary_pro', user_id=business.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="field-label">Pro free until
+          <input class="field" type="date" name="until" value="{{ default_until }}" min="{{ (today|string) }}" max="{{ max_until }}" required>
+        </label>
+        <label class="field-label" style="flex:1 1 220px">Reason
+          <input class="field" name="reason" minlength="3" maxlength="200" required placeholder="e.g. Pilot Dec 2026" style="min-width:0;width:100%">
+        </label>
+        <button type="submit" class="primary">Give Pro until</button>
+      </form>
+      {% if complimentary.complimentary_until %}
+      <form class="inline-form" method="post" action="{{ url_for('end_complimentary_pro', user_id=business.id) }}" style="margin-top:12px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="field-label" style="flex:1 1 220px">Reason for ending it
+          <input class="field" name="reason" minlength="3" maxlength="200" required style="min-width:0;width:100%">
+        </label>
+        <button type="submit" class="danger">End complimentary Pro</button>
+      </form>
+      {% endif %}
+      {% endif %}
+    {% else %}
+    <p class="notice">Your role cannot change complimentary Pro.</p>
+    {% endif %}
+
     <h2 style="margin-top:22px">Test account</h2>
     <p class="summary">Test and demo accounts are excluded from adoption figures. This marker is set by an admin only; it is never inferred from name or email.</p>
     {% if admin_role in ('Owner', 'Support') %}
