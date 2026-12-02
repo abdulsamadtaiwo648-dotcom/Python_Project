@@ -38,6 +38,8 @@ export default function Plans() {
     setParams({}, { replace: true });
   }, [result, reload, setParams]);
 
+  // Hooks must run before the early return below, or React fails once the subscription has loaded.
+  const [confirmCancel, setConfirmCancel] = useState(false);
   if (!subscription) return <p className="p-6 text-sm text-slate-500" role="status">Loading plans…</p>;
   const { current, plans, feature_labels: labels } = subscription;
 
@@ -56,7 +58,6 @@ export default function Plans() {
   }
 
   // Cancelling renewal asks first, with the shared confirm sheet.
-  const [confirmCancel, setConfirmCancel] = useState(false);
   async function cancel() {
     setConfirmCancel(false);
     setBusy("cancel");
