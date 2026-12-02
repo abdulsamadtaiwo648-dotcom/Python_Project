@@ -1308,6 +1308,8 @@ body.app-shell { background: #f8fafc !important; }
 #sale-entry-card .sb-sheet-title { font-size: 15px; font-weight: 600; line-height: 21px; color: #0f172a; }
 #sale-entry-card .sb-sheet-body { padding: 0 !important; gap: 12px; overflow: visible; }
 #sale-entry-card .sb-sheet-foot { padding: 0 !important; border: 0 !important; margin: 0; background: transparent; }
+/* The footer is sticky, so leave room under the last field for it when the form is scrolled to the end. */
+#sale-entry-card { padding-bottom: 104px !important; }
 #sale-entry-card .sb-field > label,
 #sale-entry-card .sale-line label,
 #sale-entry-card .sale-items-head > span { font-size: 12px; font-weight: 600; line-height: 17px; color: #64748b; }
