@@ -2,9 +2,11 @@
 
 import logging
 import os
+import queue
 import re
 import secrets
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -35,9 +37,11 @@ _TABLE_HAS_ID = {}
 
 
 class DBWrapper:
-    def __init__(self, conn, is_postgres=False):
+    def __init__(self, conn, is_postgres=False, release=None):
         self.conn = conn
         self.is_postgres = is_postgres
+        # With a pool, `release` takes the connection back; otherwise the connection is closed.
+        self._release = release
 
     def _table_has_id(self, table):
         """Can an INSERT into this table ask PostgreSQL for RETURNING id?"""
@@ -57,19 +61,22 @@ class DBWrapper:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        broken = False
         if exc_type is not None:
             if hasattr(self.conn, "rollback"):
                 try:
                     self.conn.rollback()
                 except Exception:
-                    pass
+                    broken = True
         else:
             if hasattr(self.conn, "commit"):
                 try:
                     self.conn.commit()
                 except Exception:
-                    pass
-        if hasattr(self.conn, "close"):
+                    broken = True
+        if self._release is not None:
+            self._release(self.conn, broken=broken)
+        elif hasattr(self.conn, "close"):
             try:
                 self.conn.close()
             except Exception:
@@ -119,6 +126,94 @@ class DBWrapper:
         if hasattr(self.conn, "commit"):
             self.conn.commit()
 
+# --- PostgreSQL connection pool ----------------------------------------------
+# Opening a connection to Neon costs a network round trip and a login. Connections are kept and
+# reused between requests. DB_POOL_MAX sets the most open at once (default 5; 0 turns pooling off).
+
+def _pool_size():
+    try:
+        return max(0, int(os.environ.get("DB_POOL_MAX", "5")))
+    except ValueError:
+        return 5
+
+
+def _pg_connect(url):
+    return psycopg2.connect(
+        url, cursor_factory=psycopg2.extras.RealDictCursor, connect_timeout=10,
+        keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
+    )
+
+
+def _close_quietly(conn):
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def _alive(conn):
+    """Is a pooled connection still open on the server? Neon closes idle connections, so check before reuse."""
+    if getattr(conn, "closed", 1):
+        return False
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT 1")
+        cur.fetchone()
+        cur.close()
+        conn.rollback()
+        return True
+    except Exception:
+        return False
+
+
+class _PostgresPool:
+    """Idle connections kept for reuse. A request takes one, or opens a new one when none is idle, so a
+    request that needs a second connection while it holds one never waits on itself. At most `size`
+    connections are kept idle; any extra are closed when released. Neon's pooler manages the total
+    number of server connections."""
+
+    def __init__(self, url, size, connect=None):
+        self.url = url
+        self.size = size
+        self._connect = connect or _pg_connect
+        self._idle = queue.LifoQueue()
+
+    def acquire(self):
+        while True:
+            try:
+                conn = self._idle.get_nowait()
+            except queue.Empty:
+                return self._connect(self.url)
+            if _alive(conn):
+                return conn
+            _close_quietly(conn)
+
+    def release(self, conn, broken=False):
+        try:
+            if broken or getattr(conn, "closed", 1):
+                _close_quietly(conn)
+                return
+            conn.rollback()  # leave no transaction open for the next request
+            if self._idle.qsize() < self.size:
+                self._idle.put(conn)
+            else:
+                _close_quietly(conn)
+        except Exception:
+            _close_quietly(conn)
+
+
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _postgres_pool(url, size):
+    global _pool
+    with _pool_lock:
+        if _pool is None or _pool.url != url or _pool.size != size:
+            _pool = _PostgresPool(url, size)
+        return _pool
+
+
 def get_db():
     database_url = os.environ.get("DATABASE_URL")
     if database_url and HAS_PSYCOPG2:
@@ -129,8 +224,11 @@ def get_db():
             database_url = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
         elif database_url.startswith("postgresql+psycopg2://"):
             database_url = database_url.replace("postgresql+psycopg2://", "postgresql://", 1)
-        conn = psycopg2.connect(database_url, cursor_factory=psycopg2.extras.RealDictCursor)
-        return DBWrapper(conn, is_postgres=True)
+        size = _pool_size()
+        if size == 0:
+            return DBWrapper(_pg_connect(database_url), is_postgres=True)
+        pool = _postgres_pool(database_url, size)
+        return DBWrapper(pool.acquire(), is_postgres=True, release=pool.release)
     else:
         database_path = os.environ.get(
             "SQLITE_DATABASE_PATH",
@@ -1289,8 +1387,14 @@ def _ensure_migrations_table(db):
 
 
 def run_migrations(migrations=None):
-    """Apply every migration not yet recorded, in order. Returns the names applied now."""
+    """Apply every migration not yet recorded, in order. Returns the names applied now.
+    On a database that is already up to date this is one query and nothing else."""
     migrations = MIGRATIONS if migrations is None else migrations
+    with get_db() as db:
+        _ensure_migrations_table(db)
+        recorded = {dict(r)["version"] for r in db.execute("SELECT version FROM schema_migrations").fetchall()}
+    if all(name in recorded for name, _ in migrations):
+        return []
     applied_now = []
     is_postgres = bool(os.environ.get("DATABASE_URL") and HAS_PSYCOPG2)
     lock_db = get_db()
