@@ -1356,6 +1356,47 @@ def _complimentary_pro():
         db.commit()
 
 
+def _daily_reminders():
+    """Migration 0018: the daily WhatsApp reminder settings (one row per owner) and the send log.
+    reminder_sends allows one reminder per owner per Lagos day (test messages are not counted).
+    Only new tables and indexes: nothing existing changes. Safe to rerun."""
+    with get_db() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS whatsapp_reminders (
+            user_id TEXT PRIMARY KEY,
+            phone_e164 TEXT,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            send_hour INTEGER NOT NULL DEFAULT 20,
+            opted_in_at TEXT,
+            opted_out_at TEXT,
+            updated_at TEXT NOT NULL
+        )""")
+        if db.is_postgres:
+            db.execute("""CREATE TABLE IF NOT EXISTS reminder_sends (
+                id SERIAL PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                local_date TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                status TEXT NOT NULL,
+                provider_message_id TEXT,
+                error TEXT,
+                created_at TEXT NOT NULL
+            )""")
+        else:
+            db.execute("""CREATE TABLE IF NOT EXISTS reminder_sends (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                local_date TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                status TEXT NOT NULL,
+                provider_message_id TEXT,
+                error TEXT,
+                created_at TEXT NOT NULL
+            )""")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_reminder_sends_one_per_day ON reminder_sends (user_id, local_date) WHERE channel <> 'test'")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_reminder_sends_message ON reminder_sends (provider_message_id)")
+        db.commit()
+
+
 MIGRATIONS = [
     ("0001_baseline", _baseline_schema),
     ("0002_drop_floor_tables", _drop_floor_tables),
@@ -1373,6 +1414,7 @@ MIGRATIONS = [
     ("0015_receipt_proofs", _receipt_proofs),
     ("0016_sale_payment_accounts", _sale_payment_accounts),
     ("0017_complimentary_pro", _complimentary_pro),
+    ("0018_daily_reminders", _daily_reminders),
 ]
 
 _MIGRATION_LOCK_ID = 730001  # PostgreSQL advisory lock: one server migrates at a time
