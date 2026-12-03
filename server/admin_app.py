@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 from flask import Flask, Response, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
-from . import complimentary, hosting
+from . import complimentary
 from .database import get_db, init_admin_db
 
 
@@ -43,7 +43,7 @@ if not admin_secret:
     raise RuntimeError("Set ADMIN_SECRET_KEY before starting the SoloBiz admin portal.")
 if len(admin_secret) < 32:
     raise RuntimeError("ADMIN_SECRET_KEY must contain at least 32 characters.")
-if hosting.hosted() and not os.environ.get("DATABASE_URL"):
+if os.environ.get("RENDER") and not os.environ.get("DATABASE_URL"):
     raise RuntimeError("Set DATABASE_URL on the hosted SoloBiz admin service.")
 if os.environ.get("DATABASE_URL"):
     from .database import HAS_PSYCOPG2
@@ -55,7 +55,9 @@ admin_app.config.update(
     SESSION_COOKIE_NAME="solobiz_admin_session",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=hosting.cookie_secure(os.environ, "ADMIN_COOKIE_SECURE"),
+    SESSION_COOKIE_SECURE=os.environ.get(
+        "ADMIN_COOKIE_SECURE", "true" if os.environ.get("RENDER") else "false"
+    ).lower() in {"1", "true", "yes"},
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
 
