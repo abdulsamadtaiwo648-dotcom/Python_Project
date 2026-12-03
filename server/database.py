@@ -2,8 +2,11 @@
 
 import logging
 import os
+import queue
 import re
+import secrets
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -34,9 +37,11 @@ _TABLE_HAS_ID = {}
 
 
 class DBWrapper:
-    def __init__(self, conn, is_postgres=False):
+    def __init__(self, conn, is_postgres=False, release=None):
         self.conn = conn
         self.is_postgres = is_postgres
+        # With a pool, `release` takes the connection back; otherwise the connection is closed.
+        self._release = release
 
     def _table_has_id(self, table):
         """Can an INSERT into this table ask PostgreSQL for RETURNING id?"""
@@ -56,19 +61,22 @@ class DBWrapper:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
+        broken = False
         if exc_type is not None:
             if hasattr(self.conn, "rollback"):
                 try:
                     self.conn.rollback()
                 except Exception:
-                    pass
+                    broken = True
         else:
             if hasattr(self.conn, "commit"):
                 try:
                     self.conn.commit()
                 except Exception:
-                    pass
-        if hasattr(self.conn, "close"):
+                    broken = True
+        if self._release is not None:
+            self._release(self.conn, broken=broken)
+        elif hasattr(self.conn, "close"):
             try:
                 self.conn.close()
             except Exception:
@@ -118,6 +126,94 @@ class DBWrapper:
         if hasattr(self.conn, "commit"):
             self.conn.commit()
 
+# --- PostgreSQL connection pool ----------------------------------------------
+# Opening a connection to Neon costs a network round trip and a login. Connections are kept and
+# reused between requests. DB_POOL_MAX sets the most open at once (default 5; 0 turns pooling off).
+
+def _pool_size():
+    try:
+        return max(0, int(os.environ.get("DB_POOL_MAX", "5")))
+    except ValueError:
+        return 5
+
+
+def _pg_connect(url):
+    return psycopg2.connect(
+        url, cursor_factory=psycopg2.extras.RealDictCursor, connect_timeout=10,
+        keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
+    )
+
+
+def _close_quietly(conn):
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def _alive(conn):
+    """Is a pooled connection still open on the server? Neon closes idle connections, so check before reuse."""
+    if getattr(conn, "closed", 1):
+        return False
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT 1")
+        cur.fetchone()
+        cur.close()
+        conn.rollback()
+        return True
+    except Exception:
+        return False
+
+
+class _PostgresPool:
+    """Idle connections kept for reuse. A request takes one, or opens a new one when none is idle, so a
+    request that needs a second connection while it holds one never waits on itself. At most `size`
+    connections are kept idle; any extra are closed when released. Neon's pooler manages the total
+    number of server connections."""
+
+    def __init__(self, url, size, connect=None):
+        self.url = url
+        self.size = size
+        self._connect = connect or _pg_connect
+        self._idle = queue.LifoQueue()
+
+    def acquire(self):
+        while True:
+            try:
+                conn = self._idle.get_nowait()
+            except queue.Empty:
+                return self._connect(self.url)
+            if _alive(conn):
+                return conn
+            _close_quietly(conn)
+
+    def release(self, conn, broken=False):
+        try:
+            if broken or getattr(conn, "closed", 1):
+                _close_quietly(conn)
+                return
+            conn.rollback()  # leave no transaction open for the next request
+            if self._idle.qsize() < self.size:
+                self._idle.put(conn)
+            else:
+                _close_quietly(conn)
+        except Exception:
+            _close_quietly(conn)
+
+
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _postgres_pool(url, size):
+    global _pool
+    with _pool_lock:
+        if _pool is None or _pool.url != url or _pool.size != size:
+            _pool = _PostgresPool(url, size)
+        return _pool
+
+
 def get_db():
     database_url = os.environ.get("DATABASE_URL")
     if database_url and HAS_PSYCOPG2:
@@ -128,8 +224,11 @@ def get_db():
             database_url = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
         elif database_url.startswith("postgresql+psycopg2://"):
             database_url = database_url.replace("postgresql+psycopg2://", "postgresql://", 1)
-        conn = psycopg2.connect(database_url, cursor_factory=psycopg2.extras.RealDictCursor)
-        return DBWrapper(conn, is_postgres=True)
+        size = _pool_size()
+        if size == 0:
+            return DBWrapper(_pg_connect(database_url), is_postgres=True)
+        pool = _postgres_pool(database_url, size)
+        return DBWrapper(pool.acquire(), is_postgres=True, release=pool.release)
     else:
         database_path = os.environ.get(
             "SQLITE_DATABASE_PATH",
@@ -1181,6 +1280,82 @@ def _profile_lock():
         db.commit()
 
 
+_BUSINESS_ID_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"  # no 0/O or 1/I/L, so it reads aloud clearly
+
+
+def new_business_id(db):
+    """A new SoloBiz business ID, SB- and eight characters, not used by any other business."""
+    while True:
+        candidate = "SB-" + "".join(secrets.choice(_BUSINESS_ID_ALPHABET) for _ in range(8))
+        if not db.execute("SELECT 1 FROM business_profiles WHERE business_id = ?", (candidate,)).fetchone():
+            return candidate
+
+
+def _receipt_identity():
+    """Migration 0014: the RC number (optional, typed by the owner) and the business ID (generated by
+    SoloBiz, never typed) printed on receipts. Existing profiles get a business ID here. Neither field
+    is part of the profile lock."""
+    with get_db() as db:
+        if db.is_postgres:
+            db.execute("ALTER TABLE business_profiles ADD COLUMN IF NOT EXISTS rc_number TEXT")
+            db.execute("ALTER TABLE business_profiles ADD COLUMN IF NOT EXISTS business_id TEXT")
+        else:
+            existing = {row["name"] for row in db.execute("PRAGMA table_info(business_profiles)").fetchall()}
+            for column in ("rc_number", "business_id"):
+                if column not in existing:
+                    db.execute(f"ALTER TABLE business_profiles ADD COLUMN {column} TEXT")
+        for row in db.execute("SELECT id FROM business_profiles WHERE business_id IS NULL OR business_id = ''").fetchall():
+            db.execute("UPDATE business_profiles SET business_id = ? WHERE id = ?", (new_business_id(db), row["id"]))
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_business_profiles_business_id ON business_profiles(business_id)")
+        db.commit()
+
+
+def _receipt_proofs():
+    """Migration 0015: the signed proof of each receipt, issued the first time it is printed or
+    checked. Stored so every copy of a receipt carries the same code."""
+    with get_db() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS receipt_proofs (
+            user_id TEXT NOT NULL,
+            receipt_id TEXT NOT NULL,
+            business_id TEXT NOT NULL,
+            total_value TEXT NOT NULL,
+            issued_at TEXT NOT NULL,
+            code TEXT NOT NULL,
+            PRIMARY KEY (user_id, receipt_id)
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_receipt_proofs_business ON receipt_proofs(business_id, receipt_id)")
+        db.commit()
+
+
+def _sale_payment_accounts():
+    """Migration 0016: every sale payment has an account. A payment with none is put on the business's
+    default account, as it was before the owner could choose one. Safe to rerun: rows that already
+    have an account are not touched."""
+    with get_db() as db:
+        db.execute(
+            """UPDATE sale_payments SET account_id = (
+                   SELECT a.id FROM accounts a WHERE a.user_id = sale_payments.user_id AND a.is_default = 1)
+               WHERE account_id IS NULL"""
+        )
+        db.commit()
+
+
+def _complimentary_pro():
+    """Migration 0017: the complimentary Pro grant on each subscription record. All four columns are
+    empty for every existing business, which means no grant. Safe to rerun."""
+    with get_db() as db:
+        if db.is_postgres:
+            for column in ("complimentary_until TEXT", "complimentary_reason TEXT",
+                           "complimentary_granted_at TEXT", "complimentary_granted_by TEXT"):
+                db.execute(f"ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS {column}")
+        else:
+            existing = {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)").fetchall()}
+            for column in ("complimentary_until", "complimentary_reason", "complimentary_granted_at", "complimentary_granted_by"):
+                if column not in existing:
+                    db.execute(f"ALTER TABLE subscriptions ADD COLUMN {column} TEXT")
+        db.commit()
+
+
 MIGRATIONS = [
     ("0001_baseline", _baseline_schema),
     ("0002_drop_floor_tables", _drop_floor_tables),
@@ -1194,6 +1369,10 @@ MIGRATIONS = [
     ("0011_account_flows", _account_flows),
     ("0012_import_batches", _import_batches),
     ("0013_profile_lock", _profile_lock),
+    ("0014_receipt_identity", _receipt_identity),
+    ("0015_receipt_proofs", _receipt_proofs),
+    ("0016_sale_payment_accounts", _sale_payment_accounts),
+    ("0017_complimentary_pro", _complimentary_pro),
 ]
 
 _MIGRATION_LOCK_ID = 730001  # PostgreSQL advisory lock: one server migrates at a time
@@ -1208,8 +1387,14 @@ def _ensure_migrations_table(db):
 
 
 def run_migrations(migrations=None):
-    """Apply every migration not yet recorded, in order. Returns the names applied now."""
+    """Apply every migration not yet recorded, in order. Returns the names applied now.
+    On a database that is already up to date this is one query and nothing else."""
     migrations = MIGRATIONS if migrations is None else migrations
+    with get_db() as db:
+        _ensure_migrations_table(db)
+        recorded = {dict(r)["version"] for r in db.execute("SELECT version FROM schema_migrations").fetchall()}
+    if all(name in recorded for name, _ in migrations):
+        return []
     applied_now = []
     is_postgres = bool(os.environ.get("DATABASE_URL") and HAS_PSYCOPG2)
     lock_db = get_db()

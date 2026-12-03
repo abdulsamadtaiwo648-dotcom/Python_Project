@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 from flask import Flask, Response, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
+from . import complimentary
 from .database import get_db, init_admin_db
 
 
@@ -608,6 +609,12 @@ def user_detail(admin, user_id):
             "date_from": start, "date_to": end, "grant": None, "locked": None, "records": None,
         }
         if tab == "overview":
+            context["complimentary"] = complimentary.row_for(db, user_id)
+            if context["complimentary"] and context["complimentary"].get("complimentary_until"):
+                context["complimentary_day"] = complimentary.lagos_day(context["complimentary"]["complimentary_until"])
+            context["today"] = complimentary.lagos_today().isoformat()
+            context["default_until"] = (complimentary.lagos_today() + timedelta(days=complimentary.DEFAULT_DAYS)).isoformat()
+            context["max_until"] = (complimentary.lagos_today() + timedelta(days=complimentary.MAX_DAYS)).isoformat()
             context["last_sign_in"] = db.execute(
                 "SELECT MAX(created_at) AS t FROM user_activity_logs WHERE user_id = ? AND event_type = 'sign_in'",
                 (user_id,),
@@ -706,6 +713,48 @@ def update_user_status(admin, user_id):
         db.commit()
     flash("Account access updated and recorded.", "success")
     return redirect(url_for("user_detail", user_id=user_id))
+
+
+@admin_app.post("/users/<user_id>/complimentary")
+@require_roles(*SUPPORT_ROLES)
+def give_complimentary_pro(admin, user_id):
+    """Give Pro free until a date. Recorded in the audit log with the reason."""
+    reason = request.form.get("reason", "").strip()[:200]
+    try:
+        until_day = date.fromisoformat(request.form.get("until", "").strip())
+    except ValueError:
+        flash("Choose a valid end date.", "error")
+        return redirect(url_for("user_detail", user_id=user_id, tab="overview"))
+    with get_db() as db:
+        if not business_or_404(db, user_id):
+            return render_template("not_found.html"), 404
+        try:
+            complimentary.grant(db, user_id, until_day, reason, granted_by=admin["id"])
+        except (ValueError, LookupError) as err:
+            flash(str(err), "error")
+            return redirect(url_for("user_detail", user_id=user_id, tab="overview"))
+        log_admin_action(db, admin["id"], f"gave complimentary Pro until {until_day.isoformat()}", "business", user_id, reason)
+        db.commit()
+    flash(f"Pro is free for this business until {until_day.isoformat()}. It is recorded in the audit log.", "success")
+    return redirect(url_for("user_detail", user_id=user_id, tab="overview"))
+
+
+@admin_app.post("/users/<user_id>/complimentary/end")
+@require_roles(*SUPPORT_ROLES)
+def end_complimentary_pro(admin, user_id):
+    """End complimentary Pro now. The business falls back to its normal plan."""
+    reason = request.form.get("reason", "").strip()[:200]
+    if len(reason) < 3:
+        flash("Give a short reason to end complimentary Pro.", "error")
+        return redirect(url_for("user_detail", user_id=user_id, tab="overview"))
+    with get_db() as db:
+        if not business_or_404(db, user_id):
+            return render_template("not_found.html"), 404
+        complimentary.end(db, user_id)
+        log_admin_action(db, admin["id"], "ended complimentary Pro", "business", user_id, reason)
+        db.commit()
+    flash("Complimentary Pro ended. It is recorded in the audit log.", "success")
+    return redirect(url_for("user_detail", user_id=user_id, tab="overview"))
 
 
 @admin_app.post("/users/<user_id>/test-account")

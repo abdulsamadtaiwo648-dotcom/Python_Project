@@ -8,6 +8,7 @@ import { useSession } from "../session";
 import { clearDeviceData, signOutWarning } from "../offline";
 import type { BusinessProfile } from "../types";
 import { dateLabel } from "../format";
+import { complimentaryText } from "../complimentary";
 
 const REASONS: [string, string][] = [
   ["business_rebrand", "Business rebrand"], ["contact_update", "Contact information update"],
@@ -24,7 +25,7 @@ export default function Profile() {
   const isOwnerAccount = !access || access.is_owner;
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [form, setForm] = useState({ company_name: "", business_phone: "", whatsapp_number: "", instagram_handle: "", business_address: "", store_policy: "", reason: "", note: "" });
+  const [form, setForm] = useState({ company_name: "", business_phone: "", whatsapp_number: "", instagram_handle: "", business_address: "", store_policy: "", rc_number: "", reason: "", note: "" });
   const [logo, setLogo] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -45,6 +46,7 @@ export default function Profile() {
     setForm({
       company_name: p?.company_name ?? "", business_phone: p?.business_phone ?? "", whatsapp_number: p?.whatsapp_number ?? "",
       instagram_handle: p?.instagram_handle ?? "", business_address: p?.business_address ?? "", store_policy: p?.store_policy ?? "",
+      rc_number: p?.rc_number ?? "",
       reason: "", note: "",
     });
     setLogo(null);
@@ -86,6 +88,7 @@ export default function Profile() {
     body.set("whatsapp_number", form.whatsapp_number.trim());
     body.set("instagram_handle", form.instagram_handle.trim());
     body.set("store_policy", form.store_policy.trim());
+    body.set("rc_number", form.rc_number.trim());
     body.set("brand_color", brand);
     body.set("profile_change_reason", form.reason);
     body.set("profile_change_note", form.note.trim());
@@ -145,11 +148,11 @@ export default function Profile() {
       <div id="profile-account" className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="rounded-2xl bg-gradient-to-br from-blue-700 to-blue-900 p-6 text-white shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider text-blue-200">Current plan</p>
-          <p className="mt-2 text-2xl font-extrabold">{plan ? (plan.state === "trial" ? "Pro trial" : plan.plan_name) : "…"}</p>
+          <p className="mt-2 text-2xl font-extrabold">{plan ? (complimentaryText(plan)?.title ?? (plan.state === "trial" ? "Pro trial" : plan.plan_name)) : "…"}</p>
           <p className="mt-2 text-sm text-blue-100">
             {!plan ? "" :
               plan.state === "trial" ? `${plan.days_left} day${plan.days_left === 1 ? "" : "s"} left of your free Pro trial.` :
-              plan.state === "active" ? `Active until ${dateLabel(plan.ends_at, { day: "numeric", month: "long", year: "numeric" })}.` :
+              plan.state === "active" ? (complimentaryText(plan)?.line ?? `Active until ${dateLabel(plan.ends_at, { day: "numeric", month: "long", year: "numeric" })}.`) :
               plan.state === "grace" ? "Your renewal was not received. Renew to keep your plan." :
               "Upgrade for reports, a website, alerts and offline recording."}
           </p>
@@ -259,6 +262,19 @@ export default function Profile() {
                 <div className="sb-field">
                   <label htmlFor="profile-business-address">Address</label>
                   <input id="profile-business-address" placeholder="12 Market St, Lagos" required value={form.business_address} onChange={set("business_address")} />
+                </div>
+              </div>
+              <div className="sb-field-row sb-field-row-stack">
+                <div className="sb-field">
+                  <label htmlFor="profile-rc-number">RC number <span className="sb-optional">(if you have one, printed on receipts)</span></label>
+                  <input id="profile-rc-number" maxLength={40} placeholder="RC 1234567" value={form.rc_number} onChange={set("rc_number")} />
+                </div>
+                <div className="sb-field">
+                  <span className="ui-stat-label">Business ID</span>
+                  <p className="sb-help" id="profile-business-id">
+                    {p?.business_id ? <strong>{p.business_id}</strong> : "Created when you save your business details."}
+                    {" "}SoloBiz creates this for you and prints it on receipts.
+                  </p>
                 </div>
               </div>
               <div className="sb-field">

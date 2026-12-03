@@ -15,7 +15,7 @@ from .. import core
 from .. import record_rules as rules
 from ..compat import JsonRouter, jsonify
 from ..deps import current_user_id
-from ..payments import paid_kobo, record_sale_payment, remove_sale_payments
+from ..payments import paid_kobo, receiving_account, record_sale_payment, remove_sale_payments
 from ..money import kobo_from_amount
 from ..plans import ALERTS
 from ..subscriptions import has_feature, history_cutoff
@@ -250,6 +250,13 @@ def api_checkout(request: Request, payload: Any = Body(None)):
         return jsonify({"status": "error", "message": "Enter a valid payment amount."}), 400
     if not math.isfinite(amount_paid) or amount_paid < 0:
         return jsonify({"status": "error", "message": "Payment must be zero or greater."}), 400
+    receiving_raw = data.get("account_id")
+    if amount_paid > 0:
+        with get_db() as db:
+            try:
+                receiving_account(db, user_id, receiving_raw)
+            except ValueError as err:
+                return jsonify({"status": "error", "message": str(err)}), 400
 
     parsed_items = []
     line_ids = set()
@@ -411,7 +418,7 @@ def api_checkout(request: Request, payload: Any = Body(None)):
                      line["sale_type"], line["bundle_count"], line["bundle_size"], entry_day,
                      datetime.now(timezone.utc).isoformat())
                 )
-                record_sale_payment(db, user_id, cursor.lastrowid, line_paid, entry_day)
+                record_sale_payment(db, user_id, cursor.lastrowid, line_paid, entry_day, account_id=receiving_raw)
                 saved_items.append({
                     "id": cursor.lastrowid, "checkout_line_id": line["line_id"], "inventory_item_id": line["preset_id"],
                     "description": line["name"], "quantity": line["units"], "unit_price": unit_price,
@@ -463,17 +470,22 @@ def update_payment(receipt_id: int, request: Request, payload: Any = Body(None))
     if day_error:
         return jsonify({"status": "error", "message": f"Choose a valid payment date: {day_error}."}), 400
 
+    receiving_raw = data.get("account_id")
     with get_db() as db:
         row = db.execute("SELECT * FROM income WHERE id = ? AND user_id = ?", (receipt_id, user_id)).fetchone()
         if not row:
             return jsonify({"status": "error", "message": "Receipt not found."}), 404
+        try:
+            receiving_account(db, user_id, receiving_raw)
+        except ValueError as err:
+            return jsonify({"status": "error", "message": str(err)}), 400
 
         item = dict(row)
         total_kobo = kobo_from_amount(item.get("total_value") if item.get("total_value") is not None else item.get("amount", 0))
         paid_before = paid_kobo(db, user_id, receipt_id)
         owed_kobo = max(total_kobo - paid_before, 0)
         applied_kobo = min(kobo_from_amount(payment_amount), owed_kobo)
-        recorded = record_sale_payment(db, user_id, receipt_id, applied_kobo / 100.0, payment_day) if applied_kobo else 0
+        recorded = record_sale_payment(db, user_id, receipt_id, applied_kobo / 100.0, payment_day, account_id=receiving_raw) if applied_kobo else 0
         if recorded:
             record_user_activity(db, user_id, "sale_payment_updated", "Recorded a payment against a sale")
         db.commit()

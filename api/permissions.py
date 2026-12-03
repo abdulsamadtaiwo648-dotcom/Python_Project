@@ -54,6 +54,9 @@ def required(method, path):
     if path == "/api/income" or path.startswith("/api/income/") or path.startswith("/update_payment/") \
             or path in ("/add_income", "/api/checkout", "/api/sync-sales"):
         return frozenset({"sales", "dashboard", "reports"}) if read else frozenset({"sales"})
+    # Receipt proofs are issued from the sales records, so they need the sales page.
+    if path.startswith("/api/receipts/"):
+        return frozenset({"sales"})
     # Accounts: anyone who sees the money pages can read them; only the owner changes them.
     if path == "/api/accounts" or path.startswith("/api/accounts/"):
         if read:

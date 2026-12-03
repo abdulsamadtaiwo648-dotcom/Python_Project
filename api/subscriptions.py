@@ -8,6 +8,7 @@ the Free plan. Nothing is ever deleted when a plan drops; features just stop.
 import logging
 from datetime import datetime, timedelta, timezone
 
+from server import complimentary
 from server.database import get_db
 
 from . import plans as catalogue
@@ -68,25 +69,36 @@ def status_for(row, now=None):
     paid_plan = row.get("plan") if row.get("plan") in catalogue.PAID else None
     cancelling = bool(row.get("cancel_at_period_end"))
 
+    # A complimentary grant (given by SoloBiz staff) is Pro until its end date, with no grace period.
+    comp_until = _parse(row.get("complimentary_until"))
+    comp_active = bool(comp_until and now < comp_until)
     state, plan_key, ends = "free", "free", None
-    if period_end and paid_plan:
+    if comp_active:
+        state, plan_key, ends = "active", catalogue.TRIAL_PLAN, comp_until
+    if not comp_active and period_end and paid_plan:
         grace_end = period_end + timedelta(days=catalogue.GRACE_DAYS)
         if now <= period_end:
             state, plan_key, ends = "active", paid_plan, period_end
         elif not cancelling and now <= grace_end:
             state, plan_key, ends = "grace", paid_plan, grace_end
-    if state == "free" and trial_end and now < trial_end:
+    if not comp_active and state == "free" and trial_end and now < trial_end:
         state, plan_key, ends = "trial", catalogue.TRIAL_PLAN, trial_end
 
     plan = all_plans[plan_key]
     seconds = (ends - now).total_seconds() if ends else None
+    days_left = max(0, int(-(-seconds // 86400))) if seconds is not None else None
     return {
         "plan": plan_key,
         "plan_name": plan.name,
         "state": state,                       # trial | active | grace | free
         "ends_at": _iso(ends),
-        "days_left": max(0, int(-(-seconds // 86400))) if seconds is not None else None,
-        "cancel_at_period_end": cancelling and state == "active",
+        "days_left": days_left,
+        "cancel_at_period_end": cancelling and state == "active" and not comp_active,
+        # Complimentary Pro: when it ends, and whether to remind the business (the last week).
+        "complimentary": comp_active,
+        "complimentary_until": _iso(comp_until) if comp_active else None,
+        "complimentary_days_left": days_left if comp_active else None,
+        "complimentary_reminder": bool(comp_active and days_left is not None and days_left <= complimentary.REMINDER_DAYS),
         "paid_plan": paid_plan,
         "period_end": _iso(period_end),
         "trial_ends_at": _iso(trial_end),

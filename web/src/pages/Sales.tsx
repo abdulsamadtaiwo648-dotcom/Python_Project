@@ -9,7 +9,8 @@ import { useSession } from "../session";
 import { dateTimeLabel, money, parseSaved, relativeDay } from "../format";
 import { dayOf } from "../analytics";
 import type { BusinessProfile, Sale } from "../types";
-import { escapeHtml } from "../escape";
+import { buildReceiptHtml, lineTitle } from "../receipt";
+import { api } from "../api";
 import { useToast } from "../ui/Toast";
 import { FilterChips, SelectSheet } from "../ui";
 import Sheet from "../components/Sheet";
@@ -40,36 +41,31 @@ function groupReceipts(sales: Sale[]): Receipt[] {
   });
 }
 
-const lineTitle = (s: Sale) => {
-  if (s.sale_type === "bulk" && s.bundle_count) {
-    const size = s.bundle_size || Math.round(s.quantity / s.bundle_count);
-    return `${s.bundle_count} bulk x ${s.description} (${size} pcs each)`;
-  }
-  return s.quantity > 1 ? `${s.quantity} x ${s.description}` : s.description;
-};
 const saleDate = (v: string) => {
   const d = parseSaved(v);
   return d ? dateTimeLabel(v) : v;
 };
 
-function printReceipt(r: Receipt, profile: BusinessProfile | null, branded: boolean) {
+/** The signed proof for a receipt from the server. Null when it is not available (offline, not yet synced). */
+async function fetchReceiptProof(r: Receipt): Promise<{ code: string; verifyPath: string } | null> {
+  // A sale saved on this device but not yet on the server has no proof yet.
+  if (r.items.some((s) => s.pending)) return null;
+  try {
+    const res = await api.get<{ proof: { code: string; verify_path: string } }>(`/api/receipts/${encodeURIComponent(r.items[0].receipt_id)}/proof`);
+    return { code: res.proof.code, verifyPath: res.proof.verify_path };
+  } catch {
+    return null;
+  }
+}
+
+async function printReceipt(r: Receipt, profile: BusinessProfile | null, branded: boolean) {
+  // Open the window straight away, from the tap itself, so the browser does not block it as a popup.
   const w = window.open("", "_blank", "width=420,height=640");
   if (!w) return;
-  const esc = escapeHtml;
-  const first = r.items[0];
-  w.document.write(`<!doctype html><title>Receipt ${esc(first.receipt_id)}</title>
-<style>body{font:14px Inter,system-ui,sans-serif;padding:24px;color:#0f172a}h1{font-size:18px;margin:0}p{margin:2px 0;color:#475569}
-table{width:100%;border-collapse:collapse;margin:16px 0}td{padding:6px 0;border-bottom:1px solid #e2e8f0}td:last-child{text-align:right}
-.t td{font-weight:700;border:0}</style>
-${branded && profile?.logo_url ? `<img src="${esc(window.location.origin + profile.logo_url)}" alt="" style="height:48px;margin-bottom:8px">` : ""}<h1>${esc(profile?.company_name || "SoloBiz")}</h1>
-<p>${esc(profile?.business_address || "")}</p><p>${esc(profile?.business_phone || "")}</p>
-<p style="margin-top:12px">Receipt #${esc(first.receipt_id)} · ${esc(saleDate(first.date))}</p>
-<p>Customer: ${esc(first.customer_name)} · ${esc(first.payment_mode)}</p>
-<table>${r.items.map((s) => `<tr><td>${esc(lineTitle(s))}</td><td>${esc(money(s.total_value))}</td></tr>`).join("")}
-<tr class="t"><td>Total</td><td>${esc(money(r.total))}</td></tr>
-<tr class="t"><td>Paid</td><td>${esc(money(r.paid))}</td></tr>
-${r.owed > 0 ? `<tr class="t"><td>Balance due</td><td>${esc(money(r.owed))}</td></tr>` : ""}</table>
-<p>Thank you for your business.</p>${branded ? "" : '<p style="margin-top:16px;font-size:11px;color:#94a3b8">Receipt made with SoloBiz</p>'}`);
+  w.document.write('<!doctype html><title>Receipt</title><p style="font:14px system-ui;padding:24px">Preparing receipt…</p>');
+  const proof = await fetchReceiptProof(r);
+  w.document.open();
+  w.document.write(buildReceiptHtml(r, profile, { branded, origin: window.location.origin, proof }));
   w.document.close();
   w.focus();
   w.print();

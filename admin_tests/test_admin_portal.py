@@ -35,6 +35,9 @@ RECENT = NOW.isoformat()
 OLD = (NOW - timedelta(days=30)).isoformat()
 TODAY_LABEL = NOW.strftime("%Y-%m-%d %I:%M %p")
 OLD_LABEL = (NOW - timedelta(days=30)).strftime("%Y-%m-%d %I:%M %p")
+from api import subscriptions as _subscriptions
+from server import complimentary as _complimentary
+
 
 
 def seed():
@@ -682,3 +685,72 @@ def test_refusal_records_show_on_the_user_activity_page_without_values(client):
     assert "Input refused" in html
     assert "script or markup in description" in html
     assert "<img" not in html
+
+
+# --- Complimentary Pro -------------------------------------------------------
+
+def _give_biz_a_subscription():
+    _subscriptions.ensure_subscription("biz-a")
+
+
+def _row():
+    with get_db() as db:
+        return _complimentary.row_for(db, "biz-a")
+
+
+def test_support_gives_pro_until_a_date_and_the_audit_log_records_it(client):
+    _give_biz_a_subscription()
+    sign_in(client, "support@admin.test")
+    until = (_complimentary.lagos_today() + timedelta(days=90)).isoformat()
+    response = post(client, "/users/biz-a/complimentary", {"until": until, "reason": "Pilot Dec 2026"})
+    assert response.status_code == 302
+    assert _row()["complimentary_until"] == _complimentary.end_of_day(_complimentary.lagos_today() + timedelta(days=90)).isoformat()
+    assert any(r["action"].startswith("gave complimentary Pro") and r["reason"] == "Pilot Dec 2026" for r in audit_rows())
+
+
+def test_the_card_shows_the_lagos_day_not_a_utc_time(client):
+    _give_biz_a_subscription()
+    sign_in(client, "owner@admin.test")
+    until = _complimentary.lagos_today() + timedelta(days=45)
+    post(client, "/users/biz-a/complimentary", {"until": until.isoformat(), "reason": "Pilot Dec 2026"})
+    html = client.get("/users/biz-a?tab=overview").get_data(as_text=True)
+    assert f"<strong>{until.isoformat()}</strong> (Lagos time" in html
+    assert "22:59" not in html
+
+
+def test_the_end_button_ends_it_and_is_audited(client):
+    _give_biz_a_subscription()
+    sign_in(client, "owner@admin.test")
+    until = (_complimentary.lagos_today() + timedelta(days=30)).isoformat()
+    post(client, "/users/biz-a/complimentary", {"until": until, "reason": "Pilot Dec 2026"})
+    response = post(client, "/users/biz-a/complimentary/end", {"reason": "Pilot finished"})
+    assert response.status_code == 302
+    assert _row()["complimentary_until"] is None
+    assert any(r["action"] == "ended complimentary Pro" and r["reason"] == "Pilot finished" for r in audit_rows())
+
+
+def test_a_viewer_cannot_give_or_end_pro(client):
+    _give_biz_a_subscription()
+    sign_in(client, "viewer@admin.test")
+    until = (_complimentary.lagos_today() + timedelta(days=30)).isoformat()
+    response = post(client, "/users/biz-a/complimentary", {"until": until, "reason": "Should not work"})
+    assert response.status_code == 403
+    assert _row()["complimentary_until"] is None
+    assert not any(r["reason"] == "Should not work" for r in audit_rows())
+
+
+def test_a_date_in_the_past_is_refused_with_a_message(client):
+    _give_biz_a_subscription()
+    sign_in(client, "owner@admin.test")
+    yesterday = (_complimentary.lagos_today() - timedelta(days=1)).isoformat()
+    response = post(client, "/users/biz-a/complimentary", {"until": yesterday, "reason": "Backdated"}, )
+    assert response.status_code == 302
+    assert _row()["complimentary_until"] is None
+
+
+def test_the_overview_shows_the_grant_form_to_owner_and_support(client):
+    _give_biz_a_subscription()
+    sign_in(client, "support@admin.test")
+    html = client.get("/users/biz-a?tab=overview").get_data(as_text=True)
+    assert "Complimentary Pro" in html
+    assert 'name="until"' in html

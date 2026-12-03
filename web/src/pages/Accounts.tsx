@@ -6,12 +6,12 @@ import Sparkline from "../components/Sparkline";
 import { useData } from "../data";
 import { money } from "../format";
 import { minEntryIso, todayIso } from "../offline";
-import { useCashAtHand } from "../cashAtHand";
+import { trendAnchors, useCashAtHand } from "../cashAtHand";
 import type { AccountView } from "../types";
 
 /** Accounts: a card per account with its balance and recent trend. Tap one to see its statement. */
 export default function Accounts() {
-  const { accounts, reload } = useData();
+  const { accounts, reload, loading } = useData();
   const [reloadStamp, setReloadStamp] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -19,7 +19,7 @@ export default function Accounts() {
   const active = accounts.filter((a) => !a.archived);
   const chosen = accounts.find((a) => a.id === selected) ?? active[0] ?? null;
   // Total across every active account, as of today. Same figure as the Home card.
-  const cashAtHand = useCashAtHand(accounts, reloadStamp);
+  const cashAtHand = useCashAtHand(accounts, reloadStamp, loading);
 
   return (
     <section className="space-y-5" aria-labelledby="accounts-title">
@@ -31,7 +31,7 @@ export default function Accounts() {
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-medium text-slate-500">Cash at hand</p>
           <p className={`mt-1 text-3xl font-bold tabular-nums ${typeof cashAtHand === "number" && cashAtHand < 0 ? "text-amber-700" : "text-slate-900"}`}>
-            {cashAtHand === undefined ? "…" : cashAtHand === null ? "—" : money(cashAtHand)}
+            {cashAtHand === undefined ? <span aria-label="Loading cash at hand" className="inline-block h-8 w-32 animate-pulse rounded bg-slate-100 align-middle" /> : cashAtHand === null ? "—" : money(cashAtHand)}
           </p>
           {typeof cashAtHand === "number" && cashAtHand < 0 && <p className="text-xs font-semibold text-amber-700">Overspent</p>}
         </div>
@@ -67,13 +67,11 @@ export default function Accounts() {
 function AccountCard({ account, selected, onSelect }: { account: AccountView; selected: boolean; onSelect: () => void }) {
   const [trend, setTrend] = useState<number[]>([]);
   const [balance, setBalance] = useState<number | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let live = true;
-    const now = new Date();
-    const anchors = Array.from({ length: 6 }, (_, i) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (5 - i), 15)).toISOString().slice(0, 10));
-    Promise.all(anchors.map((d) =>
+    Promise.all(trendAnchors().map((d) =>
       api.get<{ closing: { balance: string } }>(`/api/accounts/${account.id}/statement?period=month&date=${d}`)))
       .then((rs) => {
         if (!live) return;
@@ -81,7 +79,7 @@ function AccountCard({ account, selected, onSelect }: { account: AccountView; se
         setTrend(values);
         setBalance(values[values.length - 1]);
       })
-      .catch(() => { if (live) setBalance(null); });
+      .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [account.id]);
 
@@ -93,7 +91,9 @@ function AccountCard({ account, selected, onSelect }: { account: AccountView; se
         <p className="truncate text-sm font-semibold text-slate-900">{account.name}</p>
         {account.is_default && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">Default</span>}
       </div>
-      {balance === null ? (
+      {failed ? (
+        <p className="mt-1 text-2xl font-bold text-slate-400" aria-label="Balance not available">—</p>
+      ) : balance === null ? (
         <div className="mt-2 h-7 w-28 animate-pulse rounded bg-slate-100" aria-hidden="true" />
       ) : (
         <p className={`mt-1 text-2xl font-bold tabular-nums ${overdrawn ? "text-amber-700" : "text-slate-900"}`}>{money(balance)}</p>
