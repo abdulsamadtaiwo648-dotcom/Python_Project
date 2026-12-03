@@ -4,7 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "npm run build:css",
     "dev": "vite",
+    "dev:css": "tailwindcss -c tailwind.config.cjs -i tailwind.input.css -o ../client/static/tailwind.css --watch",
     "build:css": "tailwindcss -c tailwind.config.cjs -i tailwind.input.css -o ../client/static/tailwind.css --minify",
     "build": "npm run build:css && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",

@@ -17,8 +17,16 @@ cd web && npm install && npm run build && cd ..
 python -m api.run            # http://localhost:5000
 ```
 
-For front-end work run the API on port 8000 (`uvicorn app:app --port 8000`) and
+For front-end work run the API on port 8000 (`uvicorn app:app --port 8000`, or
+`PORT=8000 python -m api.run` with `SOLOBIZ_DEBUG=1 ALLOW_DEV_OTP=1`) and
 `npm run dev` in `web/`; Vite proxies `/api`, `/static` and `/media` to it.
+
+The styles come from a generated file, `client/static/tailwind.css`, which is not
+in git. `npm run dev` builds it first, but a class you add while Vite is running
+only appears after a rebuild, so keep `npm run dev:css` running in a second
+terminal (it rebuilds on every save). If local pages look unstyled (purple
+underlined links, plain bullets, a grey "Forgot password?" button), that file is
+missing or old.
 
 `npm run typecheck` checks the TypeScript; `pytest` runs the backend tests.
 
