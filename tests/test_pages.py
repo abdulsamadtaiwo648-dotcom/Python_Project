@@ -50,3 +50,14 @@ def test_health_check(client):
 def test_head_requests_work_for_uptime_checks(client):
     for path in ("/", "/healthz", "/privacy", "/login"):
         assert client.head(path).status_code == 200, path
+
+
+def test_app_can_be_installed_with_png_icons(client):
+    manifest = client.get("/static/manifest.json").json()
+    pngs = {i["sizes"]: i for i in manifest["icons"] if i["type"] == "image/png"}
+    assert "192x192" in pngs and "512x512" in pngs
+    assert any(i.get("purpose") == "maskable" for i in manifest["icons"])
+    for icon in manifest["icons"]:
+        response = client.get(icon["src"])
+        assert response.status_code == 200, icon["src"]
+    assert client.get("/static/icons/apple-touch-icon.png").status_code == 200
