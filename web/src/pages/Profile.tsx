@@ -9,6 +9,7 @@ import { clearDeviceData, signOutWarning } from "../offline";
 import type { BusinessProfile } from "../types";
 import { dateLabel } from "../format";
 import { complimentaryText } from "../complimentary";
+import WhatsAppReminderCard from "../components/WhatsAppReminderCard";
 
 const REASONS: [string, string][] = [
   ["business_rebrand", "Business rebrand"], ["contact_update", "Contact information update"],
@@ -308,6 +309,8 @@ export default function Profile() {
           </div>
         )}
       </div>
+
+      {isOwnerAccount && <WhatsAppReminderCard defaultPhone={p?.whatsapp_number ?? ""} />}
 
       <div className="sb-panel receipt-preview" aria-label="Receipt preview">
         <p className="receipt-preview-label">How your receipt header looks</p>

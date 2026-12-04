@@ -18,6 +18,10 @@ from . import pages
 from .settings import CLIENT_ROOT, WEB_DIST, settings
 
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+# Requests from outside the app with no session. Each one is checked by its own secret or signature:
+# the payment webhook by its secret hash, the reminder job by REMINDER_CRON_SECRET, and the WhatsApp
+# webhook by its app-secret signature.
+CSRF_EXEMPT_PATHS = ("/api/billing/webhook", "/internal/reminders/run", "/webhooks/whatsapp")
 
 
 def error(message, status=400):
@@ -32,7 +36,7 @@ def create_app() -> FastAPI:
     async def csrf_guard(request: Request, call_next):
         # Inside SessionMiddleware, so the session cookie is readable here.
         # The payment provider's webhook has no session; it is checked by its secret hash instead.
-        if request.method not in SAFE_METHODS and request.url.path != "/api/billing/webhook" and not csrf_ok(request):
+        if request.method not in SAFE_METHODS and request.url.path not in CSRF_EXEMPT_PATHS and not csrf_ok(request):
             return error("Invalid request token. Refresh the page and try again.", 400)
         # Staff accounts may only use the pages the owner gave them.
         from .permissions import permission_error
@@ -131,7 +135,7 @@ def create_app() -> FastAPI:
             headers={"Cache-Control": "no-store"},
         )
 
-    from .routers import accounts, auth, billing, dashboard, expense_categories, expenses, imports, inventory, money_in, profile, push, receipts, sales, staff, test_reset, website
+    from .routers import accounts, auth, billing, dashboard, expense_categories, expenses, imports, inventory, money_in, profile, push, receipts, reminders, sales, staff, test_reset, website
 
     from fastapi.staticfiles import StaticFiles
 
@@ -139,7 +143,7 @@ def create_app() -> FastAPI:
     if (WEB_DIST / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=str(WEB_DIST / "assets")), name="assets")
     app.include_router(pages.router)
-    for module in (auth, push, dashboard, sales, expenses, expense_categories, money_in, imports, accounts, test_reset, inventory, profile, website, billing, staff, receipts):
+    for module in (auth, push, dashboard, sales, expenses, expense_categories, money_in, imports, accounts, test_reset, inventory, profile, website, billing, staff, receipts, reminders):
         app.include_router(module.router)
     return app
 
