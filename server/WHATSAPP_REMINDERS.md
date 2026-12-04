@@ -39,8 +39,8 @@ has been recorded. Test messages are also charged, so the owner gets at most thr
 Create a template in **WhatsApp Manager > Message templates > Create template**:
 
 - **Category:** Utility
-- **Name:** `daily_sales_reminder` (this is `WHATSAPP_TEMPLATE_NAME`; use exactly this, or change the env var to match)
-- **Language:** English (`en`, this is `WHATSAPP_TEMPLATE_LANG`)
+- **Name:** `solobiz_daily_reminder` (this is `WHATSAPP_TEMPLATE_NAME`; use exactly this, or change the env var to match)
+- **Language:** English (US) (`en_US`, this is `WHATSAPP_TEMPLATE_LANG`)
 - **Body:**
 
   ```
@@ -87,8 +87,8 @@ In Render, open the service, go to **Environment**, add these, and redeploy:
 | --- | --- |
 | `WHATSAPP_TOKEN` | the permanent token from step 4 |
 | `WHATSAPP_PHONE_NUMBER_ID` | the phone number ID from step 2 |
-| `WHATSAPP_TEMPLATE_NAME` | `daily_sales_reminder` (or the name you used) |
-| `WHATSAPP_TEMPLATE_LANG` | `en` (optional; this is the default) |
+| `WHATSAPP_TEMPLATE_NAME` | `solobiz_daily_reminder` (or the name you used) |
+| `WHATSAPP_TEMPLATE_LANG` | `en_US` (optional; this is the default) |
 | `WHATSAPP_VERIFY_TOKEN` | the verify token from step 5 |
 | `WHATSAPP_APP_SECRET` | the app secret from step 5 |
 | `REMINDER_CRON_SECRET` | a long random text you create, for example 40 characters. The scheduled job sends it. |
@@ -128,6 +128,8 @@ is sent, so a second run cannot send it twice. Each run sends at most 200 messag
 1. Sign in as an owner, go to **Profile**, and enter your WhatsApp number. Turn the reminder on.
 2. Tap **Send me a test message**. It should arrive within a minute.
 3. Wait for the chosen time with no sales or expenses recorded that day. The reminder arrives once.
+   Reminders are sent only between the chosen time and 10 PM Lagos time. A reminder that is due after
+   10 PM is not sent that day.
 
 ## Environment reference
 
@@ -136,7 +138,7 @@ is sent, so a second run cannot send it twice. Each run sends at most 200 messag
 | `WHATSAPP_TOKEN` | yes | Sends messages through Meta |
 | `WHATSAPP_PHONE_NUMBER_ID` | yes | The sending number |
 | `WHATSAPP_TEMPLATE_NAME` | yes | The approved template |
-| `WHATSAPP_TEMPLATE_LANG` | no (default `en`) | The template's language |
+| `WHATSAPP_TEMPLATE_LANG` | no (default `en_US`) | The template's language |
 | `WHATSAPP_VERIFY_TOKEN` | for the webhook | Meta's webhook check |
 | `WHATSAPP_APP_SECRET` | for the webhook | Checks each webhook signature |
 | `REMINDER_CRON_SECRET` | for the scheduled job | Protects `/internal/reminders/run` |

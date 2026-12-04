@@ -29,7 +29,7 @@ def headers(signed_in):
 def configured_env(monkeypatch):
     values = {
         "WHATSAPP_TOKEN": "test-token", "WHATSAPP_PHONE_NUMBER_ID": "1234567890",
-        "WHATSAPP_TEMPLATE_NAME": "daily_sales_reminder", "WHATSAPP_TEMPLATE_LANG": "en",
+        "WHATSAPP_TEMPLATE_NAME": "solobiz_daily_reminder", "WHATSAPP_TEMPLATE_LANG": "en_US",
         "WHATSAPP_VERIFY_TOKEN": "verify-me", "WHATSAPP_APP_SECRET": SECRET, "REMINDER_CRON_SECRET": CRON,
     }
     for name, value in values.items():
@@ -231,6 +231,63 @@ def test_two_overlapping_runs_send_only_one_message(client, headers, configured_
     assert sum(r["sent_whatsapp"] for r in results) == 1
 
 
+class IntegrityError(Exception):
+    """Named like the DB-API base class, so the MRO check sees it."""
+
+
+class UniqueViolation(IntegrityError):
+    """Named and shaped like psycopg2's error for a duplicate key."""
+    pgcode = "23505"
+
+
+class NotNullViolation(IntegrityError):
+    pgcode = "23502"
+
+
+class _FailingDb:
+    def __init__(self, error):
+        self.error = error
+        self.conn = self
+
+    def execute(self, *args, **kwargs):
+        raise self.error
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+
+def test_a_postgres_unique_violation_means_already_claimed(signed_in):
+    assert reminders.claim_day(_FailingDb(UniqueViolation("duplicate key")), signed_in[0], "2026-12-03") is None
+
+
+def test_other_integrity_errors_are_not_mistaken_for_a_duplicate(signed_in):
+    with pytest.raises(NotNullViolation):
+        reminders.claim_day(_FailingDb(NotNullViolation("null value")), signed_in[0], "2026-12-03")
+
+
+def test_nothing_is_sent_at_or_after_ten_at_night(client, headers, configured_env, monkeypatch, signed_in):
+    fake = _meta(monkeypatch, FakeMeta())
+    _put(client, headers, phone="0803 123 4567", send_hour=20, enabled=True)
+    _only_this_user_enabled(signed_in[0])
+    result = reminders.run_due(now=_lagos(23, 0))
+    assert result["due"] == 0 and result["sent_whatsapp"] == 0
+    assert fake.calls == []
+    assert _sends(signed_in[0]) == []
+    assert reminders.run_due(now=_lagos(22, 0))["sent_whatsapp"] == 0
+
+
+def test_the_template_language_defaults_to_en_us(client, headers, configured_env, monkeypatch, signed_in):
+    monkeypatch.delenv("WHATSAPP_TEMPLATE_LANG", raising=False)
+    fake = _meta(monkeypatch, FakeMeta())
+    _put(client, headers, phone="0803 123 4567", send_hour=20, enabled=True)
+    _only_this_user_enabled(signed_in[0])
+    reminders.run_due(now=_lagos(20, 30))
+    assert fake.calls[0]["template"]["language"]["code"] == "en_US"
+
+
 def test_a_second_claim_for_the_same_day_is_refused(client, signed_in):
     with get_db() as db:
         first = reminders.claim_day(db, signed_in[0], "2026-12-03")
@@ -297,7 +354,8 @@ def test_the_message_is_a_template_with_only_a_name_and_a_business_name(client, 
     payload = fake.calls[0]
     assert payload["type"] == "template"
     assert payload["to"] == "2348031234567"
-    assert payload["template"]["name"] == "daily_sales_reminder"
+    assert payload["template"]["name"] == "solobiz_daily_reminder"
+    assert payload["template"]["language"] == {"code": "en_US"}
     texts = [p["text"] for p in payload["template"]["components"][0]["parameters"]]
     assert len(texts) == 2
     assert "₦" not in json.dumps(payload) and not any(ch.isdigit() for t in texts for ch in t)

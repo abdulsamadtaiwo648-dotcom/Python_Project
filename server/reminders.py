@@ -9,7 +9,7 @@ Configuration (all optional; the feature is off until the first three are set):
   WHATSAPP_TOKEN            permanent system-user access token
   WHATSAPP_PHONE_NUMBER_ID the business phone number's id in Meta
   WHATSAPP_TEMPLATE_NAME   the approved template's name
-  WHATSAPP_TEMPLATE_LANG   the template's language code (default en)
+  WHATSAPP_TEMPLATE_LANG   the template's language code (default en_US)
   WHATSAPP_VERIFY_TOKEN    the webhook verify token you choose in Meta
   WHATSAPP_APP_SECRET      the app secret, used to check webhook signatures
   REMINDER_CRON_SECRET     the secret the scheduled job sends with each run
@@ -34,6 +34,8 @@ from server.database import get_db
 
 LAGOS = ZoneInfo("Africa/Lagos")
 SEND_HOURS = (18, 19, 20, 21)          # 6 PM to 9 PM, Lagos time
+LATEST_SEND_HOUR = 22                 # nothing is sent at or after 10 PM, Lagos time
+DEFAULT_TEMPLATE_LANG = "en_US"
 DEFAULT_HOUR = 20
 MAX_SENDS_PER_RUN = 200
 TEST_LIMIT_PER_DAY = 3
@@ -103,7 +105,15 @@ def recorded_today(db, user_id, day):
 
 
 def _is_unique_violation(error):
-    return type(error).__name__ == "IntegrityError"
+    """True for a duplicate-key error. psycopg2 raises UniqueViolation, a subclass of IntegrityError,
+    so the class name is checked along the whole MRO. Postgres errors carry a SQLSTATE code:
+    23505 is a unique violation. Other integrity errors (such as NOT NULL) are not swallowed."""
+    if not any(c.__name__ == "IntegrityError" for c in type(error).__mro__):
+        return False
+    code = getattr(error, "pgcode", None)
+    if code:
+        return code == "23505"
+    return "unique" in str(error).lower()  # SQLite (tests)
 
 
 def claim_day(db, user_id, day, channel="whatsapp"):
@@ -153,7 +163,7 @@ def _template_payload(to_e164, first_name, business_name):
         "type": "template",
         "template": {
             "name": _env("WHATSAPP_TEMPLATE_NAME"),
-            "language": {"code": _env("WHATSAPP_TEMPLATE_LANG") or "en"},
+            "language": {"code": _env("WHATSAPP_TEMPLATE_LANG") or DEFAULT_TEMPLATE_LANG},
             "components": [{
                 "type": "body",
                 "parameters": [
@@ -223,6 +233,8 @@ def run_due(now=None, limit=MAX_SENDS_PER_RUN):
     current = lagos_now(now)
     day = current.date().isoformat()
     result = {"due": 0, "sent_whatsapp": 0, "sent_push": 0, "skipped_recorded": 0, "failed": 0}
+    if current.hour >= LATEST_SEND_HOUR:
+        return result  # too late in the evening: reminders wait for tomorrow's window
     with get_db() as db:
         rows = [dict(r) for r in db.execute(
             """SELECT r.user_id, r.phone_e164, r.send_hour
