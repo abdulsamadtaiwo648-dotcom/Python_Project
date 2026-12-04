@@ -119,10 +119,12 @@ def test_first_setup_suggests_product_store_prefilled_and_unpublished(client, si
     assert client.get("/", base_url=host("dlnz")).status_code == 404  # nothing live until published
 
 
-def test_old_storefront_link_still_works(client, signed_in):
+def test_old_shop_link_shows_nothing_until_a_website_is_published(client, signed_in):
     make_profile(signed_in[0])
     response = client.get("/store/dlnz")
-    assert response.status_code == 200 and "DLNZ" in response.get_data(as_text=True)
+    body = response.get_data(as_text=True)
+    assert response.status_code == 404
+    assert "DLNZ" not in body and "Sales Recorded" not in body
 
 
 # --- Publishing ---------------------------------------------------------------
@@ -205,7 +207,7 @@ def test_unpublish_takes_the_site_offline(client, signed_in, headers):
     client.post("/api/website/publish", headers=headers)
     assert client.post("/api/website/unpublish", headers=headers).status_code == 200
     assert client.get("/", base_url=host("dlnz")).status_code == 404
-    assert client.get("/store/dlnz").status_code == 200       # old link unaffected
+    assert client.get("/store/dlnz").status_code == 404       # old link forwards only to a live site
 
 
 def test_cannot_publish_until_ready(client, signed_in, headers):
@@ -280,7 +282,8 @@ def test_legacy_slug_gets_a_valid_stable_address(client, signed_in, headers):
     client.post("/api/website/publish", headers=headers)
     assert draft(client)["slug"] == address
     assert client.get("/", base_url=host(address)).status_code == 200
-    assert client.get("/store/ọjà-àṣà").status_code == 200  # original public link kept
+    moved = client.get("/store/ọjà-àṣà")                     # original link forwards to the website
+    assert moved.status_code == 302 and address in moved.headers["location"]
 
 
 def test_reserved_and_taken_names_are_avoided(client, app, signed_in, headers):

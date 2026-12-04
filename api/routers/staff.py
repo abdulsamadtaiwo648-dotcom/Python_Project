@@ -137,7 +137,11 @@ def update_staff(staff_id: str, body: StaffUpdate, owner_id: str = Depends(requi
         if body.password:
             if not core.is_valid_password(body.password):
                 return _fail("The password must be at least 8 characters and include a letter and a number.")
-            db.execute("UPDATE users SET password = ? WHERE id = ?", (generate_password_hash(body.password), staff_id))
+            # The staff member is signed out on every device and signs in again with the new password.
+            db.execute(
+                "UPDATE users SET password = ?, session_version = COALESCE(session_version, 0) + 1 WHERE id = ?",
+                (generate_password_hash(body.password), staff_id),
+            )
         perm.record(db, owner_id, "staff_updated", "Changed a staff member's access or details")
         db.commit()
         updated = dict(db.execute("SELECT * FROM staff_members WHERE user_id = ?", (staff_id,)).fetchone())

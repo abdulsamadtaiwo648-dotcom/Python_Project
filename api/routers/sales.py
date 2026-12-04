@@ -2,7 +2,7 @@
 
 import logging
 import math
-import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -23,6 +23,29 @@ from ..subscriptions import has_feature, history_cutoff
 record_user_activity = core.record_user_activity
 router = JsonRouter()
 
+
+
+def new_receipt_id():
+    """A receipt number no other sale shares: 12 random hex characters (48 bits)."""
+    return f"REC-{uuid.uuid4().hex[:12].upper()}"
+
+
+def free_receipt_id(db, user_id, wanted, checkout_id=None):
+    """The receipt number to store. A number the app sent is kept unless another sale of this
+    business already uses it (a multi-item checkout shares one number across its own lines);
+    then a fresh number is given, so two sales never print the same receipt."""
+    wanted = str(wanted or "").strip()
+    if wanted:
+        clash = db.execute(
+            "SELECT 1 FROM income WHERE user_id = ? AND receipt_id = ? AND (checkout_id IS NULL OR checkout_id <> ?) LIMIT 1",
+            (user_id, wanted, checkout_id or ""),
+        ).fetchone()
+        if not clash:
+            return wanted
+    while True:
+        candidate = new_receipt_id()
+        if not db.execute("SELECT 1 FROM income WHERE user_id = ? AND receipt_id = ? LIMIT 1", (user_id, candidate)).fetchone():
+            return candidate
 
 
 def bulk_fields(item):
@@ -85,7 +108,7 @@ def api_income(request: Request, payload: Any = Body(None)):
             core.log_refused_input(user_id, request.url.path, "sale date " + entry_err)
             return jsonify({"status": "error", "message": f"Choose a valid sale date: {entry_err}."}), 400
         income_date = rules.display_stamp(entry_day)
-        receipt_id = data.get("receipt_id") or f"REC-{int(time.time())}"
+        receipt_id = str(data.get("receipt_id") or "").strip()
         customer_name = str(data.get("customer_name", "Walk-in Customer")).strip() or "Walk-in Customer"
 
         description = str(data.get("description", "")).strip()
@@ -119,6 +142,7 @@ def api_income(request: Request, payload: Any = Body(None)):
             return jsonify({"status": "error", "message": "Description and a valid total value are required"}), 400
 
         with get_db() as db:
+            receipt_id = free_receipt_id(db, user_id, receipt_id)
             cursor = db.execute(
                 "INSERT INTO income (user_id, description, total_value, amount_paid, customer_name, payment_mode, date, receipt_id, entry_date, entered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, description, total_value, 0, customer_name, payment_mode, income_date, receipt_id, entry_day, datetime.now(timezone.utc).isoformat())
@@ -333,6 +357,7 @@ def api_checkout(request: Request, payload: Any = Body(None)):
                     "stock": existing_stock
                 }), 200
 
+            receipt_id = free_receipt_id(db, user_id, receipt_id, checkout_id)
             lines = []
             units_by_product = {}
             products_by_id = {}
@@ -535,7 +560,7 @@ def sync_sales(request: Request, payload: Any = Body(None)):
             if entry_err:
                 entry_day, _ = rules.check_entry_date(None)
             sale_date = rules.display_stamp(entry_day)
-            receipt_id = sale.get("receipt_id") or f"REC-{int(time.time())}"
+            receipt_id = str(sale.get("receipt_id") or "").strip()
             if payment_mode is None or rules.too_long(description, rules.MAX_DESCRIPTION) \
                     or rules.too_long(customer_name, rules.MAX_CUSTOMER_NAME) or rules.too_long(receipt_id, rules.MAX_RECEIPT_ID):
                 continue
@@ -553,6 +578,7 @@ def sync_sales(request: Request, payload: Any = Body(None)):
             except (TypeError, ValueError):
                 continue
 
+            receipt_id = free_receipt_id(db, user_id, receipt_id)
             cursor = db.execute(
                 """INSERT INTO income (
                     user_id, description, total_value, amount_paid, customer_name, payment_mode, date, receipt_id,
