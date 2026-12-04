@@ -54,6 +54,24 @@ Submit it. Meta reviews templates, usually within a day. Wait for the status to 
 before you turn the feature on. A rejected template is usually a category problem: a reminder is a
 utility message, not marketing, so do not describe it as an offer.
 
+### 3b. Submit the verification template
+
+Before a number gets reminders, its owner enters a 6-digit code that SoloBiz sends by WhatsApp. That
+message is an **authentication** template, separate from the reminder above:
+
+1. In **WhatsApp Manager > Message templates > Create template**, choose:
+   - **Category:** Authentication
+   - **Name:** `solobiz_verify_code` (this is `WHATSAPP_OTP_TEMPLATE_NAME`; use exactly this, or change the env var to match)
+   - **Language:** English (US) (`en_US`, the same as `WHATSAPP_TEMPLATE_LANG`)
+2. Meta fills in the body for authentication templates, with one variable for the code. Keep the
+   standard text: `{{1}} is your verification code.`
+3. Add a **Copy code** button. SoloBiz sends the code in the body and on the button.
+4. Set the expiry and the security recommendation as Meta offers them (the code is valid for 15 minutes).
+5. Submit it, and wait for **Approved** before the feature is used.
+
+Authentication messages have their own price on Meta's rate card. Each owner gets a code only when
+they add or change their number, or turn the reminder on for a number that is not verified yet.
+
 ### 4. Create a permanent access token
 
 A temporary token expires in a day. Use a system user:
@@ -89,6 +107,7 @@ In Render, open the service, go to **Environment**, add these, and redeploy:
 | `WHATSAPP_PHONE_NUMBER_ID` | the phone number ID from step 2 |
 | `WHATSAPP_TEMPLATE_NAME` | `solobiz_daily_reminder` (or the name you used) |
 | `WHATSAPP_TEMPLATE_LANG` | `en_US` (optional; this is the default) |
+| `WHATSAPP_OTP_TEMPLATE_NAME` | `solobiz_verify_code` (optional; this is the default) |
 | `WHATSAPP_VERIFY_TOKEN` | the verify token from step 5 |
 | `WHATSAPP_APP_SECRET` | the app secret from step 5 |
 | `REMINDER_CRON_SECRET` | a long random text you create, for example 40 characters. The scheduled job sends it. |
@@ -126,8 +145,14 @@ is sent, so a second run cannot send it twice. Each run sends at most 200 messag
 ## Checking it works
 
 1. Sign in as an owner, go to **Profile**, and enter your WhatsApp number. Turn the reminder on.
-2. Tap **Send me a test message**. It should arrive within a minute.
-3. Wait for the chosen time with no sales or expenses recorded that day. The reminder arrives once.
+2. A 6-digit code arrives on WhatsApp within a minute. Enter it in the code box and tap **Verify number**.
+   The reminder is on once the code is accepted. Reminders are sent only to verified numbers.
+3. Tap **Send me a test message**. It should arrive within a minute.
+4. Wait for the chosen time with no sales or expenses recorded that day. The reminder arrives once.
+
+Changing the number sends a new code and turns the reminder off until the new number is verified. A
+number that was on before this step was added is unverified: enter the code once to turn it back on.
+A code allows five wrong guesses. A number allows ten wrong guesses a day, and then it waits until tomorrow.
    Reminders are sent only between the chosen time and 10 PM Lagos time. A reminder that is due after
    10 PM is not sent that day.
 
@@ -138,7 +163,8 @@ is sent, so a second run cannot send it twice. Each run sends at most 200 messag
 | `WHATSAPP_TOKEN` | yes | Sends messages through Meta |
 | `WHATSAPP_PHONE_NUMBER_ID` | yes | The sending number |
 | `WHATSAPP_TEMPLATE_NAME` | yes | The approved template |
-| `WHATSAPP_TEMPLATE_LANG` | no (default `en_US`) | The template's language |
+| `WHATSAPP_TEMPLATE_LANG` | no (default `en_US`) | The template's language, for both templates |
+| `WHATSAPP_OTP_TEMPLATE_NAME` | no (default `solobiz_verify_code`) | The authentication template that sends the verification code |
 | `WHATSAPP_VERIFY_TOKEN` | for the webhook | Meta's webhook check |
 | `WHATSAPP_APP_SECRET` | for the webhook | Checks each webhook signature |
 | `REMINDER_CRON_SECRET` | for the scheduled job | Protects `/internal/reminders/run` |
@@ -150,3 +176,5 @@ is sent, so a second run cannot send it twice. Each run sends at most 200 messag
 - **Meta says the template is not approved:** the name in `WHATSAPP_TEMPLATE_NAME` does not match the approved template, or it is still pending.
 - **Reminders arrive but STOP does nothing:** check that the webhook is verified and subscribed to **messages**, and that `WHATSAPP_APP_SECRET` is the app secret.
 - **The scheduled job returns 403:** the `X-Cron-Secret` header does not match `REMINDER_CRON_SECRET`.
+- **"We could not send the code to WhatsApp":** the authentication template is not approved yet, or its name in
+  `WHATSAPP_OTP_TEMPLATE_NAME` does not match it. The message shows Meta's reason.

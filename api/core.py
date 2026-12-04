@@ -476,9 +476,29 @@ def record_user_activity(db, user_id, event_type, summary):
     )
 
 
-def send_and_store_otp(email, purpose, payload=None, subject_type="Email Verification"):
+OTP_SEND_DAILY_MAX = 5           # PINs sent to one email for one purpose in a day
+OTP_SEND_IP_DAILY_MAX = 20       # PINs sent from one address in a day, across every email
+EMAIL_SEND_LIMIT_MESSAGE = "You have asked for too many PINs for this email today. Please try again tomorrow."
+IP_SEND_LIMIT_MESSAGE = "Too many PIN requests from this network today. Please try again tomorrow."
+
+
+def _send_key(purpose, email):
+    return _attempt_key(f"otp-send-{purpose}", email)
+
+
+def _send_ip_key(address):
+    return _attempt_key("otp-send-ip", address)
+
+
+def send_and_store_otp(email, purpose, payload=None, subject_type="Email Verification", address=""):
+    """Email a PIN. A PIN is sent at most every 30 seconds, and at most OTP_SEND_DAILY_MAX a day to an
+    email for a purpose and OTP_SEND_IP_DAILY_MAX a day from an address. Only delivered PINs count."""
     if _locked_until_key(_otp_key(purpose, email)):
         return False, OTP_LOCKED_MESSAGE, 429, False
+    if _locked_until_key(_send_key(purpose, email)):
+        return False, EMAIL_SEND_LIMIT_MESSAGE, 429, False
+    if address and _locked_until_key(_send_ip_key(address)):
+        return False, IP_SEND_LIMIT_MESSAGE, 429, False
     code, wait_seconds = upsert_otp(email, purpose, payload=payload)
     if wait_seconds:
         return False, f"Please wait {wait_seconds}s before requesting a new PIN.", 429, False
@@ -488,6 +508,9 @@ def send_and_store_otp(email, purpose, payload=None, subject_type="Email Verific
             db.execute("DELETE FROM otp_codes WHERE email = ? AND purpose = ?", (email, purpose))
             db.commit()
         return False, message, 503, False
+    _record_failure_key(_send_key(purpose, email), OTP_SEND_DAILY_MAX, OTP_GUARD_WINDOW, OTP_GUARD_WINDOW)
+    if address:
+        _record_failure_key(_send_ip_key(address), OTP_SEND_IP_DAILY_MAX, OTP_GUARD_WINDOW, OTP_GUARD_WINDOW)
     return True, otp_delivery_message(email, is_live, code), 200, is_live
 
 

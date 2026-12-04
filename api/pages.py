@@ -103,7 +103,9 @@ async def business_subdomain_middleware(request: Request, call_next):
         site = live_site(db, label)
     if not site:
         return site_404(request)
-    origin = f"{request.url.scheme}://{request.headers.get('host')}"
+    # Behind Render's proxy the app sees http, but the public address is always https on the hosted site.
+    scheme = "https" if settings.is_hosted else request.url.scheme
+    origin = f"{scheme}://{request.headers.get('host')}"
     if path == "/robots.txt":
         return Response(f"User-agent: *\nAllow: /\n\nSitemap: {origin}/sitemap.xml\n", media_type="text/plain")
     if path == "/sitemap.xml":

@@ -186,7 +186,8 @@ def test_sync_skips_only_the_bad_record(owner):
 # --- Dates ----------------------------------------------------------------------
 
 def stamp(when):
-    return when.strftime("%Y-%m-%d %I:%M %p")
+    """The stored display form, in the business zone (Lagos)."""
+    return when.astimezone(record_rules.BUSINESS_TZ).strftime("%Y-%m-%d %I:%M %p")
 
 
 def test_a_recent_client_date_is_kept():
@@ -223,7 +224,7 @@ def test_the_date_stored_for_a_synced_sale_follows_the_rule(owner):
     call("POST", "/api/sync-sales", {"sales": [sale_body(date=stamp(future))]}, owner)
     stored = income_rows(owner)[0]["date"]
     assert stored != stamp(future)
-    assert datetime.strptime(stored, record_rules.SALE_DATE_FORMAT).replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc) + timedelta(minutes=5)
+    assert datetime.strptime(stored, record_rules.SALE_DATE_FORMAT).replace(tzinfo=record_rules.BUSINESS_TZ) <= datetime.now(timezone.utc) + timedelta(minutes=5)
 
 
 # --- Replays --------------------------------------------------------------------

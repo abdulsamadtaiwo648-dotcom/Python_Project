@@ -120,23 +120,30 @@ def update_staff(staff_id: str, body: StaffUpdate, owner_id: str = Depends(requi
         if not row:
             return _fail("That staff member was not found.", 404)
         row = dict(row)
+        # Check everything before the first change: a refused request must change nothing.
         role = body.role or row["role"]
+        pages = None
         if body.role is not None or body.pages is not None:
             pages = _pages_for(role, body.pages if body.pages is not None else perm.staff_pages(row))
             if pages is None:
                 return _fail("Choose a role.")
             if not pages:
                 return _fail("Tick at least one page for this role.")
-            db.execute("UPDATE staff_members SET role = ?, pages = ? WHERE user_id = ?", (role, _json(pages), staff_id))
+        name_parts = None
         if body.name is not None:
             name = body.name.strip()
             if not name:
                 return _fail("Enter a name.")
-            first, _, last = name.partition(" ")
+            name_parts = name.partition(" ")
+        if body.password and not core.is_valid_password(body.password):
+            return _fail("The password must be at least 8 characters and include a letter and a number.")
+
+        if pages is not None:
+            db.execute("UPDATE staff_members SET role = ?, pages = ? WHERE user_id = ?", (role, _json(pages), staff_id))
+        if name_parts is not None:
+            first, _, last = name_parts
             db.execute("UPDATE users SET first_name = ?, last_name = ? WHERE id = ?", (first, last, staff_id))
         if body.password:
-            if not core.is_valid_password(body.password):
-                return _fail("The password must be at least 8 characters and include a letter and a number.")
             # The staff member is signed out on every device and signs in again with the new password.
             db.execute(
                 "UPDATE users SET password = ?, session_version = COALESCE(session_version, 0) + 1 WHERE id = ?",

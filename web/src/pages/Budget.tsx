@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useData } from "../data";
 import { money, parseSaved } from "../format";
+import { monthNow } from "../month";
 import { useSession } from "../session";
 import { useExpenseCategories } from "../categories";
 
@@ -8,10 +9,7 @@ import { useExpenseCategories } from "../categories";
 type Limits = Record<string, number>; // "YYYY-MM|Category" -> amount
 
 const cur = money;
-const thisMonth = () => {
-  const n = new Date();
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}`;
-};
+const thisMonth = () => monthNow();
 
 function useLimits(userId: string) {
   const storageKey = `solobiz:budgets:${userId}`;

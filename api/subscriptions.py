@@ -12,6 +12,7 @@ from server import complimentary
 from server.database import get_db
 
 from . import plans as catalogue
+from .record_rules import business_now
 
 log = logging.getLogger(__name__)
 
@@ -161,4 +162,4 @@ def history_cutoff(user_id, now=None):
     days = entitlements(user_id, now)["history_days"]
     if days is None:
         return None
-    return ((now or utcnow()) - timedelta(days=days)).strftime("%Y-%m-%d")
+    return (business_now(now) - timedelta(days=days)).strftime("%Y-%m-%d")

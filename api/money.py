@@ -1,8 +1,9 @@
 """Money amounts for accounts. Naira amounts are read as exact decimals and kept as whole kobo
 (integers), so sums never drift the way binary floats can."""
 
-from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from .record_rules import business_now
 
 MAX_KOBO = 10 ** 14  # ₦1 trillion: well beyond any real balance, and keeps the integers small
 
@@ -35,4 +36,5 @@ def naira_text(kobo):
 
 
 def today_iso(now=None):
-    return (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+    """The business day (Lagos) for an instant, as YYYY-MM-DD."""
+    return business_now(now).strftime("%Y-%m-%d")

@@ -14,9 +14,10 @@ describe("months", () => {
     assert.equal(ymLabel("2026-11"), "November 2026");
   });
 
-  test("the current month is counted in UTC, as the server counts it", () => {
-    assert.equal(monthNow(new Date("2026-11-30T23:30:00Z")), "2026-11");
-    assert.equal(monthNow(new Date("2026-12-01T00:30:00Z")), "2026-12");
+  test("the current month is the Lagos month, as the server counts it", () => {
+    // 23:30 UTC on 30 November is 00:30 on 1 December in Lagos.
+    assert.equal(monthNow(new Date("2026-11-30T23:30:00Z")), "2026-12");
+    assert.equal(monthNow(new Date("2026-11-30T22:30:00Z")), "2026-11");
   });
 
   test("a record belongs to its business day, falling back to its saved date", () => {
