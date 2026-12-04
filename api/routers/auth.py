@@ -26,13 +26,16 @@ def ok(**extra):
     return {"status": "ok", **extra}
 
 
-def complete_login(request: Request, user_id):
+def complete_login(request: Request, user_id, session_version=0):
+    """Sign in. The session keeps the account's session_version: when the password changes the
+    version goes up, and every session made before that stops working (see deps._load_actor)."""
     import secrets
 
     csrf = request.session.get("csrf_token") or secrets.token_urlsafe(32)
     request.session.clear()
     request.session["csrf_token"] = csrf
     request.session["user_id"] = str(user_id)
+    request.session["sv"] = int(session_version or 0)
 
 
 def record_user_login(db, user_id):
@@ -141,14 +144,18 @@ def register_request(body: RegisterRequest):
     return ok(message=message, code=None)
 
 
+def client_address(request: Request):
+    return request.client.host if request.client else ""
+
+
 @router.post("/register/verify")
-def register_verify(body: VerifyRequest):
+def register_verify(body: VerifyRequest, request: Request):
     email, code = norm(body.email), body.code.strip()
     if not email or not code:
         return fail("Email and verification PIN are required.")
     if find_user(email):
         return fail("Email already registered. Please log in.")
-    record, error = core.verify_otp(email, "register", code, consume=False)
+    record, error = core.verify_otp(email, "register", code, consume=False, address=client_address(request))
     if error:
         return fail(error)
     user_id = f"user_{int(time.time())}_{uuid.uuid4().hex[:6]}"
@@ -216,7 +223,7 @@ def login(body: LoginRequest, request: Request):
             db.commit()
             return fail("This account is currently unavailable. Please contact support.", 403)
         record_user_login(db, user["id"])
-        complete_login(request, user["id"])
+        complete_login(request, user["id"], dict(user).get("session_version"))
     core.clear_login_failures(email)
     return ok(redirect="/dashboard")
 
@@ -270,17 +277,21 @@ def forgot_reset(body: ResetRequest, request: Request):
     if not find_user(email):
         # Same answer as a missing code: no account enumeration.
         return fail("No pending verification found. Please request a new PIN.")
-    _, error = core.verify_otp(email, "reset", code, consume=True)
+    _, error = core.verify_otp(email, "reset", code, consume=True, address=client_address(request))
     if error:
         log_for(email, "password_change_failed", "Password reset verification failed")
         return fail(error)
     with get_db() as db:
-        db.execute("UPDATE users SET password = ? WHERE LOWER(email) = LOWER(?)", (generate_password_hash(new_password), email))
+        # A new password signs out every device that was signed in with the old one.
+        db.execute(
+            "UPDATE users SET password = ?, session_version = COALESCE(session_version, 0) + 1 WHERE LOWER(email) = LOWER(?)",
+            (generate_password_hash(new_password), email),
+        )
         db.commit()
-        user = db.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone()
+        user = db.execute("SELECT id, session_version FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone()
         if user:
             core.record_user_activity(db, user["id"], "password_changed", "Password was changed through account recovery")
             record_user_login(db, user["id"])
-            complete_login(request, user["id"])
+            complete_login(request, user["id"], user["session_version"])
     core.clear_login_failures(email)
     return ok(message="Password updated successfully!", redirect="/dashboard")

@@ -1397,6 +1397,20 @@ def _daily_reminders():
         db.commit()
 
 
+def _session_version_and_receipt_index():
+    """Migration 0019: users.session_version signs out every device when a password changes (each
+    session carries the version it was made with), and an index for looking up a receipt number."""
+    with get_db() as db:
+        if db.is_postgres:
+            db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0")
+        else:
+            existing = {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
+            if "session_version" not in existing:
+                db.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_income_receipt ON income (user_id, receipt_id)")
+        db.commit()
+
+
 MIGRATIONS = [
     ("0001_baseline", _baseline_schema),
     ("0002_drop_floor_tables", _drop_floor_tables),
@@ -1415,6 +1429,7 @@ MIGRATIONS = [
     ("0016_sale_payment_accounts", _sale_payment_accounts),
     ("0017_complimentary_pro", _complimentary_pro),
     ("0018_daily_reminders", _daily_reminders),
+    ("0019_session_version", _session_version_and_receipt_index),
 ]
 
 _MIGRATION_LOCK_ID = 730001  # PostgreSQL advisory lock: one server migrates at a time

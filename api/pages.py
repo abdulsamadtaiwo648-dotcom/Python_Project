@@ -11,7 +11,6 @@ from fastapi.templating import Jinja2Templates
 from server import receipt_proof, websites
 from server.database import get_db
 
-from .core import sanitize_logo_url
 from .deps import current_user_id
 from .plans import BRANDING, WEBSITE
 from .subscriptions import has_feature
@@ -263,29 +262,21 @@ def avatar(store_slug: str):
 
 @router.get("/store/{store_slug}")
 def public_storefront(store_slug: str, request: Request):
+    """The old shop link. It shows nothing by itself any more: it only forwards to the business's
+    published website, so a business that never published one exposes no details at this address."""
     with get_db() as db:
         profile = db.execute(
-            "SELECT * FROM business_profiles WHERE LOWER(store_slug) = LOWER(?)", (store_slug,)
+            "SELECT user_id FROM business_profiles WHERE LOWER(store_slug) = LOWER(?)", (store_slug,)
         ).fetchone()
-    if not profile:
-        return render(request, "landing.html", status=404)
-    profile_dict = dict(profile)
-    base_url = f"{request.url.scheme}://{request.headers.get('host', '')}"
-    logo_path = sanitize_logo_url(profile_dict.get("logo_url"))  # re-check: older rows may predate the rules
-    if logo_path:
-        logo_absolute_url = logo_path if logo_path.startswith(("http://", "https://")) else base_url + (
-            logo_path if logo_path.startswith("/") else "/" + logo_path)
-    else:
-        logo_absolute_url = f"{base_url}/api/avatar/{store_slug}"
-    sales_count = 0
-    try:
-        with get_db() as db:
-            res = db.execute("SELECT COUNT(*) as count FROM income WHERE user_id = ?", (profile_dict["user_id"],)).fetchone()
-            sales_count = res["count"] if res else 0
-    except Exception:
-        pass
-    return render(request, "storefront.html", {"profile": profile_dict, "sales_count": sales_count,
-                                               "logo_absolute_url": logo_absolute_url})
+        site = None
+        if profile:
+            row = db.execute(
+                "SELECT slug FROM business_websites WHERE user_id = ? AND is_published = 1", (profile["user_id"],)
+            ).fetchone()
+            site = live_site(db, row["slug"]) if row else None
+    if not site:
+        return site_404(request)
+    return RedirectResponse(websites.website_url(site["slug"]), status_code=302)
 
 
 # --- React app shell ---------------------------------------------------------

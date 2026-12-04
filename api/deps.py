@@ -33,8 +33,12 @@ def _load_actor(request: Request):
     login_id = str(login_id)
     try:
         with get_db() as db:
-            row = db.execute("SELECT account_status FROM users WHERE id = ?", (login_id,)).fetchone()
+            row = db.execute("SELECT account_status, session_version FROM users WHERE id = ?", (login_id,)).fetchone()
             if not row or row["account_status"] != "active":
+                request.session.clear()
+                return None
+            # Sessions made before the last password change are no longer valid.
+            if int(request.session.get("sv") or 0) != int(row["session_version"] or 0):
                 request.session.clear()
                 return None
             staff = perm.staff_row(db, login_id)

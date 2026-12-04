@@ -133,8 +133,30 @@ def settle(tx):
             if currency != mine["currency"] or amount + 0.005 < float(mine["amount"]):
                 log.error("Flutterwave amount mismatch for %s: got %s %s, expected %s", tx_ref, amount, currency, mine["amount"])
                 return "failed"
-            db.execute("UPDATE payments SET status = 'successful', provider_tx_id = ? WHERE tx_ref = ?", (tx_id or None, tx_ref))
+            # The callback and the webhook can arrive at the same moment. Only the request that moves
+            # the payment out of 'pending' applies it; the other one sees no change and stops here.
+            claimed = db.execute(
+                "UPDATE payments SET status = 'successful', provider_tx_id = ? WHERE tx_ref = ? AND status IN ('pending', 'failed')",
+                (tx_id or None, tx_ref),
+            ).rowcount
             db.commit()
+            if claimed != 1:
+                # This reference was already paid. A charge with a new transaction id on it (a renewal)
+                # is kept as its own payment; provider_tx_id is unique, so the same charge can only be
+                # recorded once even when two requests get here together.
+                if not tx_id:
+                    return "already"
+                try:
+                    db.execute(
+                        "INSERT INTO payments (user_id, plan, amount, currency, tx_ref, provider_tx_id, status, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, 'successful', ?)",
+                        (mine["user_id"], mine["plan"], amount, currency, f"flw_{tx_id}", tx_id,
+                         datetime.now(timezone.utc).isoformat()),
+                    )
+                    db.commit()
+                except Exception:
+                    db.conn.rollback()
+                    return "already"
             user_id, plan_key = mine["user_id"], mine["plan"]
         else:
             # A renewal Flutterwave charged on its own schedule: find the account by plan id and e-mail.
