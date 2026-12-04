@@ -8,9 +8,9 @@ This module has no web code, so both the app and the admin portal can use it.
 """
 
 from datetime import date, datetime, time, timedelta, timezone
-from zoneinfo import ZoneInfo
 
-LAGOS = ZoneInfo("Africa/Lagos")
+from api.record_rules import BUSINESS_TZ as LAGOS
+
 MAX_DAYS = 730          # a grant can run up to two years ahead
 DEFAULT_DAYS = 90       # the admin form starts at today + 90
 REMINDER_DAYS = 7       # the app reminds the business this many days before the end

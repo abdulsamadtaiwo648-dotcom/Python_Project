@@ -190,7 +190,26 @@ def upsert_otp(email, purpose, payload=None):
     return code, 0
 
 
-def verify_otp(email, purpose, code, consume=True):
+OTP_DAILY_MAX_FAILURES = 10      # wrong PINs per email and purpose in a day, across every code sent
+OTP_IP_DAILY_MAX_FAILURES = 50   # wrong PINs from one address in a day, across every email
+OTP_GUARD_WINDOW = timedelta(hours=24)
+OTP_LOCKED_MESSAGE = "Too many incorrect PINs. Please try again tomorrow or contact support."
+
+
+def _otp_key(purpose, email):
+    return _attempt_key(f"otp-{purpose}", email)
+
+
+def _otp_ip_key(address):
+    return _attempt_key("otp-ip", address)
+
+
+def verify_otp(email, purpose, code, consume=True, address=""):
+    """Check a PIN. A new PIN can be requested every 30 seconds and each PIN allows a few guesses,
+    so the guesses are also counted per email and per address over a whole day: requesting new
+    PINs never gives more than OTP_DAILY_MAX_FAILURES guesses a day."""
+    if _locked_until_key(_otp_key(purpose, email)) or (address and _locked_until_key(_otp_ip_key(address))):
+        return None, OTP_LOCKED_MESSAGE
     with get_db() as db:
         record = db.execute(
             "SELECT * FROM otp_codes WHERE email = ? AND purpose = ?",
@@ -214,11 +233,16 @@ def verify_otp(email, purpose, code, consume=True):
                 (attempts + 1, email, purpose)
             )
             db.commit()
+            _record_failure_key(_otp_key(purpose, email), OTP_DAILY_MAX_FAILURES, OTP_GUARD_WINDOW, OTP_GUARD_WINDOW)
+            if address:
+                _record_failure_key(_otp_ip_key(address), OTP_IP_DAILY_MAX_FAILURES, OTP_GUARD_WINDOW, OTP_GUARD_WINDOW)
             return None, "Incorrect verification PIN. Please try again."
         if consume:
             db.execute("DELETE FROM otp_codes WHERE email = ? AND purpose = ?", (email, purpose))
             db.commit()
-        return item, None
+    if consume:
+        _clear_key(_otp_key(purpose, email))
+    return item, None
 
 
 LOGIN_MAX_ATTEMPTS = 5
@@ -251,7 +275,9 @@ def _locked_until_key(key):
     return until if until > utcnow() else None
 
 
-def _record_failure_key(key, max_attempts):
+def _record_failure_key(key, max_attempts, window=None, lockout=None):
+    window = window or LOGIN_WINDOW
+    lockout = lockout or LOGIN_LOCKOUT
     fingerprint = _login_fingerprint(key)
     now = utcnow()
     with get_db() as db:
@@ -260,11 +286,11 @@ def _record_failure_key(key, max_attempts):
             (fingerprint,),
         ).fetchone()
         started = parse_otp_datetime(row["window_started"]) if row else None
-        if not row or now - started >= LOGIN_WINDOW:
+        if not row or now - started >= window:
             attempts, started = 1, now
         else:
             attempts = int(row["attempts"]) + 1
-        blocked_until = (now + LOGIN_LOCKOUT).isoformat() if attempts >= max_attempts else None
+        blocked_until = (now + lockout).isoformat() if attempts >= max_attempts else None
         if row:
             db.execute(
                 "UPDATE user_login_attempts SET attempts = ?, window_started = ?, blocked_until = ? "
@@ -450,7 +476,29 @@ def record_user_activity(db, user_id, event_type, summary):
     )
 
 
-def send_and_store_otp(email, purpose, payload=None, subject_type="Email Verification"):
+OTP_SEND_DAILY_MAX = 5           # PINs sent to one email for one purpose in a day
+OTP_SEND_IP_DAILY_MAX = 20       # PINs sent from one address in a day, across every email
+EMAIL_SEND_LIMIT_MESSAGE = "You have asked for too many PINs for this email today. Please try again tomorrow."
+IP_SEND_LIMIT_MESSAGE = "Too many PIN requests from this network today. Please try again tomorrow."
+
+
+def _send_key(purpose, email):
+    return _attempt_key(f"otp-send-{purpose}", email)
+
+
+def _send_ip_key(address):
+    return _attempt_key("otp-send-ip", address)
+
+
+def send_and_store_otp(email, purpose, payload=None, subject_type="Email Verification", address=""):
+    """Email a PIN. A PIN is sent at most every 30 seconds, and at most OTP_SEND_DAILY_MAX a day to an
+    email for a purpose and OTP_SEND_IP_DAILY_MAX a day from an address. Only delivered PINs count."""
+    if _locked_until_key(_otp_key(purpose, email)):
+        return False, OTP_LOCKED_MESSAGE, 429, False
+    if _locked_until_key(_send_key(purpose, email)):
+        return False, EMAIL_SEND_LIMIT_MESSAGE, 429, False
+    if address and _locked_until_key(_send_ip_key(address)):
+        return False, IP_SEND_LIMIT_MESSAGE, 429, False
     code, wait_seconds = upsert_otp(email, purpose, payload=payload)
     if wait_seconds:
         return False, f"Please wait {wait_seconds}s before requesting a new PIN.", 429, False
@@ -460,6 +508,9 @@ def send_and_store_otp(email, purpose, payload=None, subject_type="Email Verific
             db.execute("DELETE FROM otp_codes WHERE email = ? AND purpose = ?", (email, purpose))
             db.commit()
         return False, message, 503, False
+    _record_failure_key(_send_key(purpose, email), OTP_SEND_DAILY_MAX, OTP_GUARD_WINDOW, OTP_GUARD_WINDOW)
+    if address:
+        _record_failure_key(_send_ip_key(address), OTP_SEND_IP_DAILY_MAX, OTP_GUARD_WINDOW, OTP_GUARD_WINDOW)
     return True, otp_delivery_message(email, is_live, code), 200, is_live
 
 

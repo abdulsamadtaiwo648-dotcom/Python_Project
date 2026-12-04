@@ -20,6 +20,8 @@ import re
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from api import core
+
 CODE_LENGTH = 16  # hex characters: 64 bits, which is enough to resist guessing against a rate-limited endpoint
 _KEY_LABEL = b"solobiz-receipt-proof-v1"
 _DEV_FALLBACK = "development-only-receipt-proof-key"
@@ -59,11 +61,12 @@ def current_total(db, user_id: str, receipt_id: str):
     return sum((Decimal(str(dict(r)["total_value"] or 0)) for r in rows), Decimal("0"))
 
 
-def issue(db, user_id: str, receipt_id: str):
+def issue(db, user_id: str, receipt_id: str, _retry: bool = True):
     """The proof for a receipt, issued the first time it is asked for and the same every time after.
 
     Returns a dict with business_id, code and issued_at; None when the user has no such receipt;
-    or raises ValueError when the business has no business ID yet."""
+    or raises ValueError when the business has no business ID yet. If another request issued the
+    proof first, the stored one is returned. Any other error is raised."""
     existing = db.execute(
         "SELECT business_id, issued_at, total_value, code FROM receipt_proofs WHERE user_id = ? AND receipt_id = ?",
         (user_id, receipt_id),
@@ -88,10 +91,13 @@ def issue(db, user_id: str, receipt_id: str):
             (user_id, receipt_id, business_id, _money(total), issued_at, code),
         )
         db.commit()
-    except Exception:
-        # Another request issued the proof first; return that one, so every copy of the receipt agrees.
+    except Exception as exc:
         db.rollback()
-        return issue(db, user_id, receipt_id)
+        # Another request issued the proof first: read that one once, so every copy of the receipt agrees.
+        # Any other error, or a second clash, is raised rather than retried.
+        if not _retry or not core.is_unique_violation(exc):
+            raise
+        return issue(db, user_id, receipt_id, _retry=False)
     return {"business_id": business_id, "issued_at": issued_at, "code": code}
 
 

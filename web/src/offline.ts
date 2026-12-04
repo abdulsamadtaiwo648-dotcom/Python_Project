@@ -122,11 +122,16 @@ let tempId = -Date.now();
 /** Ids below zero mark rows that exist only on this device so far. */
 export const nextTempId = () => (tempId -= 1);
 
-/** "YYYY-MM-DD hh:mm AM" in UTC, the format (and clock) the server stores. */
-/** Local calendar day as YYYY-MM-DD, the value a date input uses. */
+// Africa/Lagos is UTC+1 all year (no daylight saving), so a fixed offset gives the business clock.
+// Read it with the getUTC* methods: the shifted Date holds Lagos wall-clock time.
+const LAGOS_OFFSET_MS = 60 * 60 * 1000;
+const lagosWallClock = (d: Date) => new Date(d.getTime() + LAGOS_OFFSET_MS);
+
+/** The business day (Lagos) as YYYY-MM-DD, the value a date input uses. Matches the server's day. */
 export function todayIso(d = new Date()): string {
+  const w = lagosWallClock(d);
   const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return `${w.getUTCFullYear()}-${p(w.getUTCMonth() + 1)}-${p(w.getUTCDate())}`;
 }
 
 /** The oldest day the server accepts: two years back. */
@@ -139,10 +144,12 @@ export function dayStamp(day: string, d = new Date()): string {
   return `${day} ${nowStamp(d).slice(11)}`;
 }
 
+/** "YYYY-MM-DD hh:mm AM" on the Lagos clock: the same stamp the server stores for a sale or expense. */
 export function nowStamp(d = new Date()): string {
-  const h = d.getUTCHours() % 12 || 12;
+  const w = lagosWallClock(d);
+  const h = w.getUTCHours() % 12 || 12;
   const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(h)}:${p(d.getUTCMinutes())} ${d.getUTCHours() >= 12 ? "PM" : "AM"}`;
+  return `${w.getUTCFullYear()}-${p(w.getUTCMonth() + 1)}-${p(w.getUTCDate())} ${p(h)}:${p(w.getUTCMinutes())} ${w.getUTCHours() >= 12 ? "PM" : "AM"}`;
 }
 
 /**

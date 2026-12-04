@@ -1,6 +1,26 @@
 """Limits and rules for sales and expenses that arrive from the app, including offline replays."""
 
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+# The business day is Lagos time for every SoloBiz account. Stored real instants (entered_at,
+# created_at) stay in UTC; only the calendar day and the display time use this zone.
+BUSINESS_TZ = ZoneInfo("Africa/Lagos")
+
+
+def utc_now():
+    """The current instant. Tests replace this to freeze the clock."""
+    return datetime.now(timezone.utc)
+
+
+def business_now(now=None):
+    """The current time in the business zone."""
+    return (now or utc_now()).astimezone(BUSINESS_TZ)
+
+
+def business_today(now=None):
+    """Today's calendar day in the business zone."""
+    return business_now(now).date()
 
 PAYMENT_MODES = ("Cash", "Transfer", "POS", "Card", "Other")
 MAX_DESCRIPTION = 200
@@ -25,9 +45,10 @@ def payment_mode_or_none(value):
 
 
 def _parse_client_date(text):
-    """A UTC datetime from the app's own format or from an ISO date or time, or None."""
+    """A datetime in the business zone from the app's own format or from an ISO date or time, or None.
+    A time with no zone is read as business time, which is what the app's own clock shows."""
     try:
-        return datetime.strptime(text, SALE_DATE_FORMAT).replace(tzinfo=timezone.utc)
+        return datetime.strptime(text, SALE_DATE_FORMAT).replace(tzinfo=BUSINESS_TZ)
     except ValueError:
         pass
     try:
@@ -35,14 +56,14 @@ def _parse_client_date(text):
     except ValueError:
         return None
     if when.tzinfo is None:
-        return when.replace(tzinfo=timezone.utc)
-    return when.astimezone(timezone.utc)
+        return when.replace(tzinfo=BUSINESS_TZ)
+    return when.astimezone(BUSINESS_TZ)
 
 
 def sale_date_label(value, now=None):
     """The date to store for a sale. A client date is kept only when it parses, is not in the
     future (beyond clock skew) and is not older than two years. Otherwise the server's time is used."""
-    now = now or datetime.now(timezone.utc)
+    now = business_now(now)
     when = _parse_client_date(str(value or "").strip()[:40])
     if when is None or when > now + CLOCK_SKEW or when < now - MAX_SALE_AGE:
         return now.strftime(SALE_DATE_FORMAT)
@@ -72,7 +93,7 @@ def entry_day_or_none(value):
 
 def check_entry_date(value, today=None):
     """(business_date, None) when the date is allowed, or (None, reason). Missing means today."""
-    today = today or datetime.now(timezone.utc).date()
+    today = today or business_today()
     if value in (None, ""):
         return today.isoformat(), None
     day = entry_day_or_none(value)
@@ -87,5 +108,5 @@ def check_entry_date(value, today=None):
 
 def display_stamp(entry_day, when=None):
     """The stored display form, 'YYYY-MM-DD hh:mm AM', on the business day."""
-    when = when or datetime.now(timezone.utc)
+    when = business_now(when)
     return f"{entry_day} {when.strftime('%I:%M %p')}"

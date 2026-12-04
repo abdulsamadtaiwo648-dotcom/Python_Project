@@ -202,6 +202,7 @@ export default function Profile() {
                 <div className="min-w-0 flex-1">
                   <p className="shop-link-label">Your shop link</p>
                   <p className="shop-link-url truncate">solobiz.dev/store/{p?.store_slug || "your-store"}</p>
+                  <p className="text-[11px] text-slate-500">Opens your website once you publish it.</p>
                 </div>
                 <div className="flex flex-shrink-0 items-center gap-1.5">
                   <button type="button" onClick={copyLink} className="sb-btn sb-btn-small sb-btn-primary">Copy</button>

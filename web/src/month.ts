@@ -1,12 +1,12 @@
-import type { Op } from "./offline";
+import { todayIso, type Op } from "./offline";
 import type { DashboardSummary } from "./types";
 
 export const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const REMEMBER_KEY = "solobiz.dashboard.month";
 
-/** The current month as the server counts it (UTC), 'YYYY-MM'. */
+/** The current month in the business zone (Lagos), 'YYYY-MM', as the server counts it. */
 export function monthNow(d = new Date()): string {
-  return d.toISOString().slice(0, 7);
+  return todayIso(d).slice(0, 7);
 }
 
 /** Move a 'YYYY-MM' month by whole months. */

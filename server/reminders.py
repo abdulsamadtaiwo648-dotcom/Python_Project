@@ -10,6 +10,8 @@ Configuration (all optional; the feature is off until the first three are set):
   WHATSAPP_PHONE_NUMBER_ID the business phone number's id in Meta
   WHATSAPP_TEMPLATE_NAME   the approved template's name
   WHATSAPP_TEMPLATE_LANG   the template's language code (default en_US)
+  WHATSAPP_OTP_TEMPLATE_NAME the authentication template that sends the verification code
+                           (default solobiz_verify_code)
   WHATSAPP_VERIFY_TOKEN    the webhook verify token you choose in Meta
   WHATSAPP_APP_SECRET      the app secret, used to check webhook signatures
   REMINDER_CRON_SECRET     the secret the scheduled job sends with each run
@@ -24,18 +26,18 @@ import os
 import re
 import time
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
 
 import requests
 
+from api.record_rules import business_now, business_today
 from server import push as push_service
 from server import websites
 from server.database import get_db
 
-LAGOS = ZoneInfo("Africa/Lagos")
 SEND_HOURS = (18, 19, 20, 21)          # 6 PM to 9 PM, Lagos time
 LATEST_SEND_HOUR = 22                 # nothing is sent at or after 10 PM, Lagos time
 DEFAULT_TEMPLATE_LANG = "en_US"
+DEFAULT_OTP_TEMPLATE = "solobiz_verify_code"
 DEFAULT_HOUR = 20
 MAX_SENDS_PER_RUN = 200
 TEST_LIMIT_PER_DAY = 3
@@ -57,7 +59,8 @@ class WhatsAppError(Exception):
 
 
 def lagos_now(now=None):
-    return (now or datetime.now(timezone.utc)).astimezone(LAGOS)
+    """The current time in the business zone, the same clock the rest of the app uses."""
+    return business_now(now)
 
 
 def _env(name):
@@ -89,7 +92,7 @@ def normalise_phone(raw):
 
 
 def today_for(now=None):
-    return lagos_now(now).date().isoformat()
+    return business_today(now).isoformat()
 
 
 def recorded_today(db, user_id, day):
@@ -175,13 +178,45 @@ def _template_payload(to_e164, first_name, business_name):
     }
 
 
+def _otp_template_payload(to_e164, code):
+    """The verification template (authentication category): the code in the body, and Meta's copy-code button."""
+    return {
+        "messaging_product": "whatsapp",
+        "to": to_e164.lstrip("+"),
+        "type": "template",
+        "template": {
+            "name": otp_template_name(),
+            "language": {"code": _env("WHATSAPP_TEMPLATE_LANG") or DEFAULT_TEMPLATE_LANG},
+            "components": [
+                {"type": "body", "parameters": [{"type": "text", "text": code}]},
+                {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": code}]},
+            ],
+        },
+    }
+
+
+def otp_template_name():
+    return _env("WHATSAPP_OTP_TEMPLATE_NAME") or DEFAULT_OTP_TEMPLATE
+
+
+def send_verification_code(to_e164, code):
+    """Send the 6-digit code that confirms a reminder number. The code is never logged."""
+    if not configured():
+        raise WhatsAppError("WhatsApp is not set up on this server.")
+    return _send(_otp_template_payload(to_e164, code))
+
+
 def send_template(to_e164, first_name, business_name):
     """Send the reminder template. Returns Meta's message id. Retries once on timeouts and 5xx."""
     if not configured():
         raise WhatsAppError("WhatsApp is not set up on this server.")
+    return _send(_template_payload(to_e164, first_name, business_name))
+
+
+def _send(payload):
+    """POST one message to Meta. Returns Meta's message id. Retries once on timeouts and 5xx."""
     url = f"https://graph.facebook.com/{GRAPH_VERSION}/{_env('WHATSAPP_PHONE_NUMBER_ID')}/messages"
     headers = {"Authorization": f"Bearer {_env('WHATSAPP_TOKEN')}"}
-    payload = _template_payload(to_e164, first_name, business_name)
     last_error = None
     for attempt in range(2):
         try:
@@ -239,7 +274,8 @@ def run_due(now=None, limit=MAX_SENDS_PER_RUN):
         rows = [dict(r) for r in db.execute(
             """SELECT r.user_id, r.phone_e164, r.send_hour
                FROM whatsapp_reminders r JOIN users u ON u.id = r.user_id
-               WHERE r.enabled = 1 AND r.send_hour <= ? AND COALESCE(u.account_status, 'active') <> 'paused'
+               WHERE r.enabled = 1 AND r.verified_at IS NOT NULL AND r.send_hour <= ?
+                 AND COALESCE(u.account_status, 'active') <> 'paused'
                ORDER BY r.user_id""",
             (current.hour,),
         ).fetchall()]

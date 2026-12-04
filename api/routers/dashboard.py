@@ -6,7 +6,7 @@ are counted on each record's business date (entry_date), never on the time it wa
 import calendar
 import logging
 import re
-from datetime import date, datetime, timezone
+from datetime import date
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
@@ -16,6 +16,7 @@ from server.database import get_db
 from .. import ledger
 from ..deps import require_user
 from ..money import naira_text
+from ..record_rules import business_now
 
 router = APIRouter(prefix="/api")
 
@@ -93,7 +94,7 @@ def _error(message, status=400):
 
 @router.get("/dashboard")
 def dashboard(month: str | None = Query(None), user_id: str = Depends(require_user)):
-    now = datetime.now(timezone.utc)
+    now = business_now()  # the business day, in Lagos
     today = now.strftime("%Y-%m-%d")
     current = now.strftime("%Y-%m")
     if month is not None:

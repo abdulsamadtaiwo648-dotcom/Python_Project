@@ -28,6 +28,8 @@ from urllib.parse import urlsplit
 from flask import Flask, Response, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
+from api.record_rules import business_today
+
 from . import complimentary
 from .database import get_db, init_admin_db
 
@@ -457,7 +459,7 @@ def dashboard(admin):
             "GROUP BY a.user_id, bp.company_name HAVING COUNT(*) >= ? ORDER BY refused DESC LIMIT 10",
             (cutoff, REJECTED_INPUT_FLAG),
         ).fetchall()
-    today = utcnow().date().isoformat()
+    today = business_today().isoformat()  # the business day (Lagos), as the app counts it
     with get_db() as db:
         total_businesses = _businesses_total(db)
         active_3 = _active_between(db, _window_start(today, 7), today)
@@ -1140,7 +1142,7 @@ def platform_report(db, start, end):
 
 
 def _report_request():
-    today = utcnow().date().isoformat()
+    today = business_today().isoformat()  # the business day (Lagos), as the app counts it
     end = parse_day(request.args.get("end")) or today
     start = parse_day(request.args.get("start")) or (date.fromisoformat(end) - timedelta(days=29)).isoformat()
     if start > end:

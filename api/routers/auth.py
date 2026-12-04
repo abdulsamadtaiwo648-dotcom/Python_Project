@@ -13,6 +13,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from server.database import get_db
 
 from .. import core
+from ..client_ip import client_ip
 from ..deps import ensure_csrf_token
 
 router = APIRouter(prefix="/api")
@@ -26,13 +27,16 @@ def ok(**extra):
     return {"status": "ok", **extra}
 
 
-def complete_login(request: Request, user_id):
+def complete_login(request: Request, user_id, session_version=0):
+    """Sign in. The session keeps the account's session_version: when the password changes the
+    version goes up, and every session made before that stops working (see deps._load_actor)."""
     import secrets
 
     csrf = request.session.get("csrf_token") or secrets.token_urlsafe(32)
     request.session.clear()
     request.session["csrf_token"] = csrf
     request.session["user_id"] = str(user_id)
+    request.session["sv"] = int(session_version or 0)
 
 
 def record_user_login(db, user_id):
@@ -121,7 +125,7 @@ def session_info(request: Request):
 
 
 @router.post("/register/request")
-def register_request(body: RegisterRequest):
+def register_request(body: RegisterRequest, request: Request):
     email = norm(body.email)
     first, last = body.first_name.strip(), body.last_name.strip()
     if not email or not first or not last or not body.password or not body.confirm_password:
@@ -135,20 +139,20 @@ def register_request(body: RegisterRequest):
     if find_user(email):
         return fail("Email already registered. Please log in.")
     payload = json.dumps({"password": generate_password_hash(body.password), "first_name": first, "last_name": last})
-    sent, message, status, _ = core.send_and_store_otp(email, "register", payload, "Email Verification")
+    sent, message, status, _ = core.send_and_store_otp(email, "register", payload, "Email Verification", address=client_ip(request))
     if not sent:
         return fail(message, status)
     return ok(message=message, code=None)
 
 
 @router.post("/register/verify")
-def register_verify(body: VerifyRequest):
+def register_verify(body: VerifyRequest, request: Request):
     email, code = norm(body.email), body.code.strip()
     if not email or not code:
         return fail("Email and verification PIN are required.")
     if find_user(email):
         return fail("Email already registered. Please log in.")
-    record, error = core.verify_otp(email, "register", code, consume=False)
+    record, error = core.verify_otp(email, "register", code, consume=False, address=client_ip(request))
     if error:
         return fail(error)
     user_id = f"user_{int(time.time())}_{uuid.uuid4().hex[:6]}"
@@ -173,7 +177,7 @@ def register_verify(body: VerifyRequest):
 
 
 @router.post("/register/resend")
-def register_resend(body: Email):
+def register_resend(body: Email, request: Request):
     email = norm(body.email)
     if not email:
         return fail("Email address is required.")
@@ -183,7 +187,7 @@ def register_resend(body: Email):
         ).fetchone()
     if not existing:
         return fail("No pending registration found for this email.")
-    sent, message, status, _ = core.send_and_store_otp(email, "register", existing["payload"], "Email Verification")
+    sent, message, status, _ = core.send_and_store_otp(email, "register", existing["payload"], "Email Verification", address=client_ip(request))
     if not sent:
         return fail(message, status)
     return ok(message=message, code=None)
@@ -194,7 +198,7 @@ def login(body: LoginRequest, request: Request):
     email, password = norm(body.email), body.password
     if not email or not password:
         return fail("Please enter both email and password.")
-    address = request.client.host if request.client else ""
+    address = client_ip(request)
     if core.login_locked_until(email) or core.login_locked_until_ip(address):
         return fail("Too many sign-in attempts. Please wait 15 minutes or reset your password.", 429)
     with get_db() as db:
@@ -216,7 +220,7 @@ def login(body: LoginRequest, request: Request):
             db.commit()
             return fail("This account is currently unavailable. Please contact support.", 403)
         record_user_login(db, user["id"])
-        complete_login(request, user["id"])
+        complete_login(request, user["id"], dict(user).get("session_version"))
     core.clear_login_failures(email)
     return ok(redirect="/dashboard")
 
@@ -234,25 +238,26 @@ def logout(request: Request):
 
 
 @router.post("/forgot-password/request")
-def forgot_request(body: Email):
+def forgot_request(body: Email, request: Request):
     email = norm(body.email)
     if not email:
         return fail("Please enter a valid email address.")
     if log_for(email, "password_change_requested", "Requested a password reset") and not _is_staff_email(email):
-        sent, message, status, _ = core.send_and_store_otp(email, "reset", None, "Password Reset")
-        if not sent:
+        sent, message, status, _ = core.send_and_store_otp(email, "reset", None, "Password Reset", address=client_ip(request))
+        # A limit or wait answer would show that the account exists, so it gets the same reply as any request.
+        if not sent and status != 429:
             return fail(message, status)
     return ok(message=core.GENERIC_RESET_MESSAGE, code=None)
 
 
 @router.post("/forgot-password/resend")
-def forgot_resend(body: Email):
+def forgot_resend(body: Email, request: Request):
     email = norm(body.email)
     if not email:
         return fail("Please enter a valid email address.")
     if log_for(email, "password_reset_code_resent", "Requested another password reset code") and not _is_staff_email(email):
-        sent, message, status, _ = core.send_and_store_otp(email, "reset", None, "Password Reset")
-        if not sent:
+        sent, message, status, _ = core.send_and_store_otp(email, "reset", None, "Password Reset", address=client_ip(request))
+        if not sent and status != 429:
             return fail(message, status)
     return ok(message=core.GENERIC_RESET_MESSAGE, code=None)
 
@@ -270,17 +275,21 @@ def forgot_reset(body: ResetRequest, request: Request):
     if not find_user(email):
         # Same answer as a missing code: no account enumeration.
         return fail("No pending verification found. Please request a new PIN.")
-    _, error = core.verify_otp(email, "reset", code, consume=True)
+    _, error = core.verify_otp(email, "reset", code, consume=True, address=client_ip(request))
     if error:
         log_for(email, "password_change_failed", "Password reset verification failed")
         return fail(error)
     with get_db() as db:
-        db.execute("UPDATE users SET password = ? WHERE LOWER(email) = LOWER(?)", (generate_password_hash(new_password), email))
+        # A new password signs out every device that was signed in with the old one.
+        db.execute(
+            "UPDATE users SET password = ?, session_version = COALESCE(session_version, 0) + 1 WHERE LOWER(email) = LOWER(?)",
+            (generate_password_hash(new_password), email),
+        )
         db.commit()
-        user = db.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone()
+        user = db.execute("SELECT id, session_version FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone()
         if user:
             core.record_user_activity(db, user["id"], "password_changed", "Password was changed through account recovery")
             record_user_login(db, user["id"])
-            complete_login(request, user["id"])
+            complete_login(request, user["id"], user["session_version"])
     core.clear_login_failures(email)
     return ok(message="Password updated successfully!", redirect="/dashboard")

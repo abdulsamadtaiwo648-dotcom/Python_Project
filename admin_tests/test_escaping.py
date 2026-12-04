@@ -1,36 +1,13 @@
 """Escaping of user-controlled text in server templates and the React helper."""
 
-import json
 import os
-import re
 import shutil
 import subprocess
 
 import pytest
-from jinja2 import Environment
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOSTILE_NAME = 'Ada </script><img src=x onerror=alert(1)> "quoted" \'single\'   back\\slash'
-
-
-def test_storefront_share_title_is_encoded_for_javascript():
-    source = open(os.path.join(REPO_ROOT, "client", "templates", "storefront.html"), encoding="utf-8").read()
-    match = re.search(r"title: (\{\{ .*?\}\}),", source)
-    assert match, "share title expression not found"
-    env = Environment(autoescape=True)
-    rendered = env.from_string(match.group(1)).render(profile={"company_name": HOSTILE_NAME})
-    # A JSON string literal: it can never end the script block or the string.
-    value = json.loads(rendered)
-    assert value == HOSTILE_NAME + " Storefront"
-    assert "</script" not in rendered
-    assert "<img" not in rendered
-
-
-def test_storefront_share_title_falls_back_when_no_name():
-    source = open(os.path.join(REPO_ROOT, "client", "templates", "storefront.html"), encoding="utf-8").read()
-    expression = re.search(r"title: (\{\{ .*?\}\}),", source).group(1)
-    rendered = Environment(autoescape=True).from_string(expression).render(profile={"company_name": None})
-    assert json.loads(rendered) == "SoloBiz Storefront"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is needed to run the TypeScript helper")

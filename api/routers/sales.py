@@ -2,7 +2,7 @@
 
 import logging
 import math
-import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -23,6 +23,29 @@ from ..subscriptions import has_feature, history_cutoff
 record_user_activity = core.record_user_activity
 router = JsonRouter()
 
+
+
+def new_receipt_id():
+    """A receipt number no other sale shares: 12 random hex characters (48 bits)."""
+    return f"REC-{uuid.uuid4().hex[:12].upper()}"
+
+
+def free_receipt_id(db, user_id, wanted, checkout_id=None):
+    """The receipt number to store. A number the app sent is kept unless another sale of this
+    business already uses it (a multi-item checkout shares one number across its own lines);
+    then a fresh number is given, so two sales never print the same receipt."""
+    wanted = str(wanted or "").strip()
+    if wanted:
+        clash = db.execute(
+            "SELECT 1 FROM income WHERE user_id = ? AND receipt_id = ? AND (checkout_id IS NULL OR checkout_id <> ?) LIMIT 1",
+            (user_id, wanted, checkout_id or ""),
+        ).fetchone()
+        if not clash:
+            return wanted
+    while True:
+        candidate = new_receipt_id()
+        if not db.execute("SELECT 1 FROM income WHERE user_id = ? AND receipt_id = ? LIMIT 1", (user_id, candidate)).fetchone():
+            return candidate
 
 
 def bulk_fields(item):
@@ -85,7 +108,7 @@ def api_income(request: Request, payload: Any = Body(None)):
             core.log_refused_input(user_id, request.url.path, "sale date " + entry_err)
             return jsonify({"status": "error", "message": f"Choose a valid sale date: {entry_err}."}), 400
         income_date = rules.display_stamp(entry_day)
-        receipt_id = data.get("receipt_id") or f"REC-{int(time.time())}"
+        receipt_id = str(data.get("receipt_id") or "").strip()
         customer_name = str(data.get("customer_name", "Walk-in Customer")).strip() or "Walk-in Customer"
 
         description = str(data.get("description", "")).strip()
@@ -119,6 +142,7 @@ def api_income(request: Request, payload: Any = Body(None)):
             return jsonify({"status": "error", "message": "Description and a valid total value are required"}), 400
 
         with get_db() as db:
+            receipt_id = free_receipt_id(db, user_id, receipt_id)
             cursor = db.execute(
                 "INSERT INTO income (user_id, description, total_value, amount_paid, customer_name, payment_mode, date, receipt_id, entry_date, entered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, description, total_value, 0, customer_name, payment_mode, income_date, receipt_id, entry_day, datetime.now(timezone.utc).isoformat())
@@ -221,6 +245,30 @@ def api_delete_income(income_id: int, request: Request, payload: Any = Body(None
         return jsonify({"status": "error", "message": "Could not delete this sale. Please try again."}), 500
 
 
+def _existing_checkout(db, user_id, checkout_id):
+    """The answer for a checkout that was already saved, or None when it has not been saved yet."""
+    existing_rows = db.execute(
+        "SELECT * FROM income WHERE user_id = ? AND checkout_id = ? ORDER BY id ASC",
+        (user_id, checkout_id)
+    ).fetchall()
+    if not existing_rows:
+        return None
+    existing_items = [dict(row) for row in existing_rows]
+    existing_stock = {}
+    for preset_id in {item.get("inventory_item_id") for item in existing_items if item.get("inventory_item_id") is not None}:
+        stock_row = db.execute(
+            "SELECT stock FROM inventory_presets WHERE id = ? AND user_id = ?",
+            (preset_id, user_id)
+        ).fetchone()
+        if stock_row:
+            existing_stock[str(preset_id)] = int(dict(stock_row)["stock"])
+    return jsonify({
+        "status": "success", "receipt_id": existing_items[0].get("receipt_id"),
+        "items": [{"id": item["id"], "checkout_line_id": item.get("checkout_line_id"), "inventory_item_id": item.get("inventory_item_id"), "quantity": item.get("quantity", 1), "unit_price": float(item.get("unit_price") or 0), "total_value": float(item.get("total_value") or 0), "amount_paid": float(item.get("amount_paid") or 0), **bulk_fields(item)} for item in existing_items],
+        "stock": existing_stock
+    }), 200
+
+
 @router.api_route("/api/checkout", methods=['POST'])
 def api_checkout(request: Request, payload: Any = Body(None)):
     """Record a multi-item inventory sale and decrement tracked stock atomically."""
@@ -313,26 +361,11 @@ def api_checkout(request: Request, payload: Any = Body(None)):
         return jsonify({"status": "error", "message": "Receipt number must be 64 characters or fewer."}), 400
     try:
         with get_db() as db:
-            existing_rows = db.execute(
-                "SELECT * FROM income WHERE user_id = ? AND checkout_id = ? ORDER BY id ASC",
-                (user_id, checkout_id)
-            ).fetchall()
-            if existing_rows:
-                existing_items = [dict(row) for row in existing_rows]
-                existing_stock = {}
-                for preset_id in {item.get("inventory_item_id") for item in existing_items if item.get("inventory_item_id") is not None}:
-                    stock_row = db.execute(
-                        "SELECT stock FROM inventory_presets WHERE id = ? AND user_id = ?",
-                        (preset_id, user_id)
-                    ).fetchone()
-                    if stock_row:
-                        existing_stock[str(preset_id)] = int(dict(stock_row)["stock"])
-                return jsonify({
-                    "status": "success", "receipt_id": existing_items[0].get("receipt_id"),
-                    "items": [{"id": item["id"], "checkout_line_id": item.get("checkout_line_id"), "inventory_item_id": item.get("inventory_item_id"), "quantity": item.get("quantity", 1), "unit_price": float(item.get("unit_price") or 0), "total_value": float(item.get("total_value") or 0), "amount_paid": float(item.get("amount_paid") or 0), **bulk_fields(item)} for item in existing_items],
-                    "stock": existing_stock
-                }), 200
+            existing = _existing_checkout(db, user_id, checkout_id)
+            if existing is not None:
+                return existing
 
+            receipt_id = free_receipt_id(db, user_id, receipt_id, checkout_id)
             lines = []
             units_by_product = {}
             products_by_id = {}
@@ -430,6 +463,16 @@ def api_checkout(request: Request, payload: Any = Body(None)):
             db.commit()
     except ValueError as error:
         return jsonify({"status": "error", "message": str(error)}), 409
+    except Exception as error:
+        # A double tap or a second device saved this checkout at the same moment: the unique index refused
+        # the second copy. The transaction was rolled back, so stock was not taken twice; answer with the saved one.
+        if not core.is_unique_violation(error):
+            raise
+        with get_db() as db:
+            existing = _existing_checkout(db, user_id, checkout_id)
+        if existing is None:
+            raise
+        return existing
 
     # Push a notification for every product this sale made low or sold out.
     if has_feature(user_id, ALERTS):
@@ -500,6 +543,12 @@ def update_payment(receipt_id: int, request: Request, payload: Any = Body(None))
     }), 200
 
 
+def _rejected_sale(index, sale, reason):
+    """One skipped sale in a sync: where it was in the batch, its receipt number, and a plain reason."""
+    receipt = str((sale or {}).get("receipt_id") or "").strip()[:64] if isinstance(sale, dict) else ""
+    return {"index": index, "receipt_id": receipt, "reason": reason}
+
+
 @router.api_route("/api/sync-sales", methods=['POST'])
 def sync_sales(request: Request, payload: Any = Body(None)):
     user_id = current_user_id(request)
@@ -515,9 +564,11 @@ def sync_sales(request: Request, payload: Any = Body(None)):
         return jsonify({"status": "error", "message": f"Sync at most {rules.MAX_SYNC_SALES} sales at a time."}), 400
 
     saved_items = []
+    rejected = []
     with get_db() as db:
-        for sale in sales_array:
+        for index, sale in enumerate(sales_array):
             if not isinstance(sale, dict):
+                rejected.append(_rejected_sale(index, None, "The sale is not in the right form."))
                 continue
 
             description = str(sale.get("description") or sale.get("item_sold") or sale.get("item") or "").strip()
@@ -525,6 +576,7 @@ def sync_sales(request: Request, payload: Any = Body(None)):
                 total_value = float(str(sale.get("total_value", sale.get("amount", 0))).replace(",", ""))
                 amount_paid = float(str(sale.get("amount_paid", sale.get("amount", 0))).replace(",", ""))
             except (TypeError, ValueError):
+                rejected.append(_rejected_sale(index, sale, "The total or the amount paid is not a number."))
                 continue
             payment_mode = rules.payment_mode_or_none(sale.get("payment_mode", "Cash"))
             customer_name = str(sale.get("customer_name") or "Walk-in Customer").strip() or "Walk-in Customer"
@@ -535,24 +587,37 @@ def sync_sales(request: Request, payload: Any = Body(None)):
             if entry_err:
                 entry_day, _ = rules.check_entry_date(None)
             sale_date = rules.display_stamp(entry_day)
-            receipt_id = sale.get("receipt_id") or f"REC-{int(time.time())}"
-            if payment_mode is None or rules.too_long(description, rules.MAX_DESCRIPTION) \
-                    or rules.too_long(customer_name, rules.MAX_CUSTOMER_NAME) or rules.too_long(receipt_id, rules.MAX_RECEIPT_ID):
+            receipt_id = str(sale.get("receipt_id") or "").strip()
+            if payment_mode is None:
+                rejected.append(_rejected_sale(index, sale, "Choose a payment method: Cash, Transfer, POS, Card or Other."))
+                continue
+            if rules.too_long(description, rules.MAX_DESCRIPTION):
+                rejected.append(_rejected_sale(index, sale, "The item name is longer than 200 characters."))
+                continue
+            if rules.too_long(customer_name, rules.MAX_CUSTOMER_NAME):
+                rejected.append(_rejected_sale(index, sale, "The customer name is longer than 120 characters."))
+                continue
+            if rules.too_long(receipt_id, rules.MAX_RECEIPT_ID):
+                rejected.append(_rejected_sale(index, sale, "The receipt number is longer than 64 characters."))
                 continue
 
-            try:
-                if (
-                    not math.isfinite(total_value)
-                    or not math.isfinite(amount_paid)
-                    or total_value <= 0
-                    or amount_paid < 0
-                    or amount_paid > total_value
-                    or not description
-                ):
-                    continue
-            except (TypeError, ValueError):
+            if not description:
+                rejected.append(_rejected_sale(index, sale, "The sale has no item name."))
+                continue
+            if not math.isfinite(total_value) or not math.isfinite(amount_paid):
+                rejected.append(_rejected_sale(index, sale, "The total or the amount paid is not a real amount."))
+                continue
+            if total_value <= 0:
+                rejected.append(_rejected_sale(index, sale, "The total must be greater than zero."))
+                continue
+            if amount_paid < 0:
+                rejected.append(_rejected_sale(index, sale, "The amount paid cannot be negative."))
+                continue
+            if amount_paid > total_value:
+                rejected.append(_rejected_sale(index, sale, "The amount paid is more than the total."))
                 continue
 
+            receipt_id = free_receipt_id(db, user_id, receipt_id)
             cursor = db.execute(
                 """INSERT INTO income (
                     user_id, description, total_value, amount_paid, customer_name, payment_mode, date, receipt_id,
@@ -572,10 +637,12 @@ def sync_sales(request: Request, payload: Any = Body(None)):
             record_user_activity(db, user_id, "sale_created", f"Synced {len(saved_items)} sale item(s)")
         db.commit()
 
+    # A sale that could not be saved is listed with its reason, so the app can show it; the valid ones are saved.
     return jsonify({
         "status": "success",
         "success": True,
         "message": f"Successfully synced {len(saved_items)} sales",
         "count": len(saved_items),
-        "items": saved_items
+        "items": saved_items,
+        "rejected": rejected,
     }), 200

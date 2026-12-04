@@ -126,6 +126,10 @@ class DBWrapper:
         if hasattr(self.conn, "commit"):
             self.conn.commit()
 
+    def rollback(self):
+        """Undo the open transaction, e.g. after a unique violation that another request caused."""
+        self.conn.rollback()
+
 # --- PostgreSQL connection pool ----------------------------------------------
 # Opening a connection to Neon costs a network round trip and a login. Connections are kept and
 # reused between requests. DB_POOL_MAX sets the most open at once (default 5; 0 turns pooling off).
@@ -1397,6 +1401,113 @@ def _daily_reminders():
         db.commit()
 
 
+def _session_version_and_receipt_index():
+    """Migration 0019: users.session_version signs out every device when a password changes (each
+    session carries the version it was made with), and an index for looking up a receipt number."""
+    with get_db() as db:
+        if db.is_postgres:
+            db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0")
+        else:
+            existing = {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
+            if "session_version" not in existing:
+                db.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_income_receipt ON income (user_id, receipt_id)")
+        db.commit()
+
+
+def _column_type(db, table, column):
+    """The declared type of one column, lower case, or None when the table or column is missing."""
+    if db.is_postgres:
+        row = db.execute(
+            "SELECT data_type FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?",
+            (table, column),
+        ).fetchone()
+        return str(dict(row)["data_type"]).lower() if row else None
+    for info in db.execute(f"PRAGMA table_info({table})").fetchall():
+        info = dict(info)
+        if info["name"] == column:
+            return str(info["type"] or "").lower()
+    return None
+
+
+def _unique_checkout_lines():
+    """Migration 0020: one saved row per line of a checkout. A double tap or two racing requests could
+    save the same line twice and decrement stock twice. The extra rows are merged into the first row:
+    their stock is returned, their payments move to the first row, and they are deleted. Then a unique
+    index stops a line being saved twice."""
+    from api.payments import sync_amount_paid  # local import: api imports this module
+
+    log = logging.getLogger("solobiz.migrations")
+    with get_db() as db:
+        groups = [dict(g) for g in db.execute(
+            """SELECT user_id, checkout_id, checkout_line_id, MIN(id) AS keep_id FROM income
+               WHERE checkout_id IS NOT NULL AND checkout_line_id IS NOT NULL
+               GROUP BY user_id, checkout_id, checkout_line_id HAVING COUNT(*) > 1"""
+        ).fetchall()]
+        merged = 0
+        for group in groups:
+            extras = [dict(r) for r in db.execute(
+                "SELECT id, inventory_item_id, quantity FROM income "
+                "WHERE user_id = ? AND checkout_id = ? AND checkout_line_id = ? AND id <> ? ORDER BY id",
+                (group["user_id"], group["checkout_id"], group["checkout_line_id"], group["keep_id"]),
+            ).fetchall()]
+            for extra in extras:
+                if extra["inventory_item_id"] is not None and extra["quantity"]:
+                    db.execute(
+                        "UPDATE inventory_presets SET stock = stock + ? WHERE id = ? AND user_id = ? AND track_stock = 1",
+                        (extra["quantity"], extra["inventory_item_id"], group["user_id"]),
+                    )
+                db.execute(
+                    "UPDATE sale_payments SET income_id = ? WHERE user_id = ? AND income_id = ?",
+                    (group["keep_id"], group["user_id"], extra["id"]),
+                )
+                db.execute("DELETE FROM income WHERE id = ? AND user_id = ?", (extra["id"], group["user_id"]))
+                merged += 1
+            sync_amount_paid(db, group["user_id"], group["keep_id"])
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_income_checkout_line "
+            "ON income (user_id, checkout_id, checkout_line_id) WHERE checkout_id IS NOT NULL"
+        )
+        db.commit()
+    log.info("0020: %s duplicate checkout line(s) merged", merged)
+
+
+ORPHAN_TABLES = ("expenses", "income", "business_profiles", "inventory_presets", "user_activity_logs")
+
+
+def _remove_orphans():
+    """Migration 0021: rows whose owner no longer exists, left behind before account deletion removed
+    them. Each table's count is logged before it is deleted. A table whose user_id type does not match
+    users.id is skipped rather than matched wrongly. Startup itself never deletes rows."""
+    log = logging.getLogger("solobiz.migrations")
+    with get_db() as db:
+        owner_type = _column_type(db, "users", "id")
+        if owner_type is None:
+            return
+        for table in ORPHAN_TABLES:
+            if _column_type(db, table, "user_id") != owner_type:
+                log.warning("0021: %s skipped, its user_id type does not match users.id", table)
+                continue
+            where = f"NOT EXISTS (SELECT 1 FROM users WHERE users.id = {table}.user_id)"
+            count = dict(db.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE {where}").fetchone())["n"]
+            log.info("0021: %s orphan row(s) found in %s", count, table)
+            if count:
+                db.execute(f"DELETE FROM {table} WHERE {where}")
+        db.commit()
+
+
+def _whatsapp_number_verification():
+    """Migration 0022: a reminder number gets reminders only after its 6-digit code is confirmed.
+    verified_at is set on confirmation. Existing rows have no verified_at, so they count as unverified."""
+    with get_db() as db:
+        if db.is_postgres:
+            db.execute("ALTER TABLE whatsapp_reminders ADD COLUMN IF NOT EXISTS verified_at TEXT")
+        elif _column_type(db, "whatsapp_reminders", "verified_at") is None:
+            db.execute("ALTER TABLE whatsapp_reminders ADD COLUMN verified_at TEXT")
+        db.commit()
+
+
 MIGRATIONS = [
     ("0001_baseline", _baseline_schema),
     ("0002_drop_floor_tables", _drop_floor_tables),
@@ -1415,6 +1526,10 @@ MIGRATIONS = [
     ("0016_sale_payment_accounts", _sale_payment_accounts),
     ("0017_complimentary_pro", _complimentary_pro),
     ("0018_daily_reminders", _daily_reminders),
+    ("0019_session_version", _session_version_and_receipt_index),
+    ("0020_unique_checkout_lines", _unique_checkout_lines),
+    ("0021_remove_orphans", _remove_orphans),
+    ("0022_whatsapp_verified", _whatsapp_number_verification),
 ]
 
 _MIGRATION_LOCK_ID = 730001  # PostgreSQL advisory lock: one server migrates at a time

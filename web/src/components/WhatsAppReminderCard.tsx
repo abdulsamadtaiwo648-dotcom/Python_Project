@@ -5,6 +5,7 @@ import { REMINDER_HOURS, reminderTimeLabel } from "../reminderTime";
 interface ReminderState {
   available: boolean;
   enabled: boolean;
+  verified: boolean;
   phone: string;
   send_hour: number;
   last_sent: { local_date: string; channel: string; status: string } | null;
@@ -19,6 +20,9 @@ export default function WhatsAppReminderCard({ defaultPhone }: { defaultPhone: s
   const [hour, setHour] = useState(20);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
+  const [code, setCode] = useState("");
+  // Whether the last save asked to turn the reminder on; a new code is requested with the same choice.
+  const [wantOn, setWantOn] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -29,7 +33,7 @@ export default function WhatsAppReminderCard({ defaultPhone }: { defaultPhone: s
         if (s.phone) setPhone(s.phone);
         setHour(s.send_hour);
       })
-      .catch(() => { if (live) setState({ available: false, enabled: false, phone: "", send_hour: 20, last_sent: null }); });
+      .catch(() => { if (live) setState({ available: false, enabled: false, verified: false, phone: "", send_hour: 20, last_sent: null }); });
     return () => { live = false; };
   }, []);
 
@@ -38,13 +42,34 @@ export default function WhatsAppReminderCard({ defaultPhone }: { defaultPhone: s
   async function save(enabled: boolean) {
     setBusy(true);
     setMessage(null);
+    setWantOn(enabled);
     try {
-      const next = await api.put<ReminderState & { message?: string }>("/api/reminders/whatsapp", { phone, send_hour: hour, enabled });
+      const next = await api.put<ReminderState & { message?: string; needs_code?: boolean }>("/api/reminders/whatsapp", { phone, send_hour: hour, enabled });
       setState(next);
       setPhone(next.phone);
-      setMessage({ text: enabled ? "Reminder is on. You'll get one message a day." : "Reminder is off.", tone: "ok" });
+      setCode("");
+      if (next.needs_code) {
+        setMessage({ text: next.message ?? "We sent a 6-digit code to WhatsApp.", tone: "ok" });
+      } else {
+        setMessage({ text: enabled ? "Reminder is on. You'll get one message a day." : "Reminder is off.", tone: "ok" });
+      }
     } catch (err) {
       setMessage({ text: err instanceof ApiError ? err.message : "Could not save the reminder.", tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const next = await api.post<ReminderState & { message?: string }>("/api/reminders/whatsapp/verify", { code: code.trim() });
+      setState(next);
+      setCode("");
+      setMessage({ text: next.message ?? "Number verified.", tone: "ok" });
+    } catch (err) {
+      setMessage({ text: err instanceof ApiError ? err.message : "That code did not work. Try again.", tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -64,6 +89,8 @@ export default function WhatsAppReminderCard({ defaultPhone }: { defaultPhone: s
   }
 
   const last = state.last_sent;
+  // A number that is not verified yet gets reminders only after its code is entered here.
+  const awaitingCode = Boolean(state.phone) && !state.verified;
   return (
     <section className="sb-panel" aria-labelledby="reminder-title">
       <h3 id="reminder-title" className="text-sm font-semibold text-slate-900">Daily WhatsApp reminder</h3>
@@ -92,9 +119,21 @@ export default function WhatsAppReminderCard({ defaultPhone }: { defaultPhone: s
         <p className="sb-help">You'll get one WhatsApp message a day from SoloBiz. Turn this off any time, or reply STOP.</p>
       </div>
 
+      {awaitingCode && (
+        <div className="sb-field" aria-live="polite">
+          <label htmlFor="reminder-code">6-digit code from WhatsApp</label>
+          <p className="sb-help">We sent a code to WhatsApp on {state.phone}. Enter it to confirm this number. Reminders stay off until you do.</p>
+          <input id="reminder-code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="123456" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+          <div className="sb-sheet-foot" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+            <button type="button" className="sb-btn sb-btn-primary" disabled={busy || code.length !== 6} onClick={verify}>Verify number</button>
+            <button type="button" className="sb-btn sb-btn-secondary" disabled={busy} onClick={() => save(wantOn)}>Send a new code</button>
+          </div>
+        </div>
+      )}
+
       <div className="sb-sheet-foot" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
         <button type="button" className="sb-btn sb-btn-primary" disabled={busy} onClick={() => save(state.enabled)}>Save</button>
-        <button type="button" className="sb-btn sb-btn-secondary" disabled={busy || !state.phone} onClick={sendTest}>Send me a test message</button>
+        <button type="button" className="sb-btn sb-btn-secondary" disabled={busy || !state.phone || awaitingCode} onClick={sendTest}>Send me a test message</button>
       </div>
 
       {last && (
