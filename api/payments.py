@@ -22,20 +22,34 @@ def sync_amount_paid(db, owner_id, income_id):
     return total
 
 
-def record_sale_payment(db, owner_id, income_id, amount, payment_date, approximate=False):
-    """Record a payment against a sale on the default account. Returns the amount recorded in kobo
-    (0 when there is nothing to record). Call inside the same transaction as the sale change."""
+def receiving_account(db, owner_id, raw):
+    """The account a payment is received into: the one the owner chose, or the default when none was
+    chosen. Raises ValueError with a message the owner can act on (another business's account, or an
+    archived one)."""
+    if raw in (None, ""):
+        default = acc.default_account(db, owner_id)
+        if default is None:
+            acc.ensure_default(db, owner_id, commit=False)
+            default = acc.default_account(db, owner_id)
+        return default["id"]
+    account_id, message = acc.resolve_for_entry(db, owner_id, raw)
+    if message:
+        raise ValueError(message)
+    return account_id
+
+
+def record_sale_payment(db, owner_id, income_id, amount, payment_date, approximate=False, account_id=None):
+    """Record a payment against a sale, into the chosen account or the default one. Returns the amount
+    recorded in kobo (0 when there is nothing to record). Call inside the same transaction as the sale
+    change."""
     kobo = kobo_from_amount(amount)
     if kobo <= 0:
         return 0
-    default = acc.default_account(db, owner_id)
-    if default is None:
-        acc.ensure_default(db, owner_id, commit=False)
-        default = acc.default_account(db, owner_id)
+    receiving = receiving_account(db, owner_id, account_id)
     db.execute(
         "INSERT INTO sale_payments (user_id, income_id, account_id, amount_kobo, payment_date, is_approximate, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (owner_id, income_id, default["id"], kobo, payment_date, 1 if approximate else 0,
+        (owner_id, income_id, receiving, kobo, payment_date, 1 if approximate else 0,
          _now()),
     )
     sync_amount_paid(db, owner_id, income_id)

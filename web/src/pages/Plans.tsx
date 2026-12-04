@@ -6,6 +6,7 @@ import { money } from "../format";
 import type { FeatureKey, PlanInfo } from "../types";
 import { dateLabel as formatLongDate } from "../format";
 import { ConfirmSheet, ListRow } from "../ui";
+import { complimentaryText } from "../complimentary";
 
 const FEATURE_ORDER: FeatureKey[] = ["offline", "reports", "alerts", "branding", "website"];
 const dateLabel = (iso: string | null) => formatLongDate(iso);
@@ -37,6 +38,8 @@ export default function Plans() {
     setParams({}, { replace: true });
   }, [result, reload, setParams]);
 
+  // Hooks must run before the early return below, or React fails once the subscription has loaded.
+  const [confirmCancel, setConfirmCancel] = useState(false);
   if (!subscription) return <p className="p-6 text-sm text-slate-500" role="status">Loading plans…</p>;
   const { current, plans, feature_labels: labels } = subscription;
 
@@ -55,7 +58,6 @@ export default function Plans() {
   }
 
   // Cancelling renewal asks first, with the shared confirm sheet.
-  const [confirmCancel, setConfirmCancel] = useState(false);
   async function cancel() {
     setConfirmCancel(false);
     setBusy("cancel");
@@ -70,7 +72,8 @@ export default function Plans() {
     }
   }
 
-  const summary =
+  const complimentary = complimentaryText(current);
+  const summary = complimentary ? complimentary.line :
     current.state === "trial" ? `Your free ${subscription.trial_days}-day Pro trial ends on ${dateLabel(current.ends_at)} (${current.days_left} day${current.days_left === 1 ? "" : "s"} left).` :
     current.state === "active" ? `${current.plan_name} is active until ${dateLabel(current.ends_at)}${current.cancel_at_period_end ? ". It will not renew." : "."}` :
     current.state === "grace" ? `Your last renewal was not received. ${current.plan_name} keeps working until ${dateLabel(current.ends_at)}.` :
@@ -89,11 +92,13 @@ export default function Plans() {
       {error && <p className="sb-error" role="alert">{error}</p>}
 
       <div className={`plan-banner ${current.state === "grace" ? "plan-banner-grace" : current.state === "trial" ? "plan-banner-trial" : "plan-banner-free"}`}>
-        <span><strong>{current.plan_name}</strong> · {summary}</span>
-        {current.state === "active" && !current.cancel_at_period_end && (
+        <span><strong>{complimentary ? complimentary.title : current.plan_name}</strong> · {summary}</span>
+        {current.state === "active" && !current.cancel_at_period_end && !complimentary && (
           <button type="button" className="underline" disabled={busy === "cancel"} onClick={() => setConfirmCancel(true)}>Cancel renewal</button>
         )}
       </div>
+
+      {complimentary?.reminder && <p className="plan-banner plan-banner-trial" role="note">{complimentary.reminder}</p>}
 
       {!subscription.payments_ready && (
         <p className="plan-banner plan-banner-free" role="note">Online payment is coming soon. You can compare plans now.</p>
@@ -120,6 +125,8 @@ export default function Plans() {
               </ul>
               {p.key === "free" ? (
                 <button type="button" className="sb-btn sb-btn-secondary" disabled>{isCurrent ? "Your plan" : "Included"}</button>
+              ) : complimentary && p.key === "pro" ? (
+                <button type="button" className="sb-btn sb-btn-secondary" disabled>Included in your complimentary Pro</button>
               ) : (
                 <button type="button" className={`sb-btn ${p.key === "pro" ? "sb-btn-primary" : "sb-btn-secondary"}`}
                   disabled={busy !== null || !subscription.payments_ready} onClick={() => choose(p)}>

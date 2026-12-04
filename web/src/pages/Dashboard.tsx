@@ -16,7 +16,7 @@ import type { DashboardSummary, Expense, MoneyInItem, Sale } from "../types";
 
 /** Home: this month in four numbers, six months at a glance, and the latest activity. */
 export default function Dashboard() {
-  const { summary: fromContext, sales, expenses, moneyIn, accounts, online } = useData();
+  const { summary: fromContext, sales, expenses, moneyIn, accounts, online, loading: dataLoading } = useData();
   const navigate = useNavigate();
   const [quickAdd, setQuickAdd] = useState(false);
   const lowStock = fromContext?.low_stock_items.length ?? 0;
@@ -34,7 +34,7 @@ export default function Dashboard() {
   }, [user?.id]);
   const budgetWarnings = budgetAlerts(storedLimits, expenses, ym);
   const monthName = ymLabel(ym);
-  const cashAtHand = useCashAtHand(accounts, s);
+  const cashAtHand = useCashAtHand(accounts, s, dataLoading);
   const alertCount = (lowStock > 0 ? 1 : 0) + budgetWarnings.length
     + (typeof cashAtHand === "number" && cashAtHand < 0 ? 1 : 0)
     + (fromContext && fromContext.total_outstanding > 0 ? 1 : 0);

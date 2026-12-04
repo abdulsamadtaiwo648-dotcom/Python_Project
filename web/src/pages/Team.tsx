@@ -6,6 +6,7 @@ import { useData } from "../data";
 import { parseSaved } from "../format";
 import { dateLabel } from "../format";
 import { ConfirmSheet, ListRow } from "../ui";
+import { staffFieldFor, type StaffField } from "../staffErrors";
 
 interface StaffRow { id: string; name: string; email: string; role: string; role_label: string; pages: string[]; created_at: string }
 interface Preset { key: string; label: string; pages: string[]; blurb: string }
@@ -145,6 +146,8 @@ function StaffForm(props: {
   const [role, setRole] = useState(initial?.role ?? "sales");
   const [pages, setPages] = useState<string[]>(initial?.pages ?? []);
   const [localError, setLocalError] = useState("");
+  // A message the server sent about this form. It stays on the form, with what the owner typed.
+  const [serverError, setServerError] = useState<{ field: StaffField; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const presetPages = props.presets.find((r) => r.key === role)?.pages ?? pages;
@@ -157,6 +160,7 @@ function StaffForm(props: {
   async function save(e: FormEvent) {
     e.preventDefault();
     setLocalError("");
+    setServerError(null);
     if (!initial && (!name.trim() || !email.trim())) return setLocalError("Enter their name and email.");
     if (!initial && !PASSWORD_OK(password)) return setLocalError("Set a password of at least 8 characters with a letter and a number. You give this to them to sign in.");
     if (initial && password && !PASSWORD_OK(password)) return setLocalError("A new password needs at least 8 characters with a letter and a number.");
@@ -168,8 +172,9 @@ function StaffForm(props: {
     try {
       await props.onSubmit(body);
     } catch (err) {
+      const message = err instanceof ApiError ? err.message : "Could not save. Please try again.";
+      setServerError({ field: staffFieldFor(message), message });
       props.onError(err);
-      setLocalError("");
     } finally {
       setBusy(false);
     }
@@ -186,13 +191,17 @@ function StaffForm(props: {
         {!initial && (
           <div className="sb-field">
             <label htmlFor="staff-email">Email (used to sign in)</label>
-            <input id="staff-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="staff@example.com" />
+            <input id="staff-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="staff@example.com"
+              aria-invalid={serverError?.field === "email"} aria-describedby={serverError?.field === "email" ? "staff-email-error" : undefined} />
+            {serverError?.field === "email" && <p id="staff-email-error" className="sb-error" role="alert">{serverError.message}</p>}
           </div>
         )}
         <div className="sb-field">
           <label htmlFor="staff-password">{initial ? "New password (leave blank to keep)" : "Password you set for them"}</label>
-          <input id="staff-password" type="text" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters, letters and numbers" />
+          <input id="staff-password" type="text" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters, letters and numbers"
+            aria-invalid={serverError?.field === "password"} aria-describedby={serverError?.field === "password" ? "staff-password-error" : undefined} />
           <p className="sb-help">They cannot change this themselves. Only you can set a new one.</p>
+          {serverError?.field === "password" && <p id="staff-password-error" className="sb-error" role="alert">{serverError.message}</p>}
         </div>
         <fieldset className="sb-fieldset">
           <legend>Role</legend>
@@ -227,6 +236,7 @@ function StaffForm(props: {
           <br />They cannot see Team, Plans or billing, and cannot change their own password.
         </div>
         {localError && <p className="sb-error" role="alert">{localError}</p>}
+        {serverError?.field === "general" && <p className="sb-error" role="alert">{serverError.message}</p>}
         <div className="sb-sheet-foot">
           <button type="button" className="sb-btn sb-btn-secondary" onClick={props.onClose}>Cancel</button>
           <button type="submit" className="sb-btn sb-btn-primary" disabled={busy}>{busy ? "Saving…" : initial ? "Save changes" : "Add staff"}</button>

@@ -17,7 +17,7 @@ const PRECACHE_ASSETS = [
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
   '/static/icons/apple-touch-icon.png',
-  '/static/tailwind.js',
+  '/static/tailwind.css',
   '/static/solobiz-ui.css'
 ];
 

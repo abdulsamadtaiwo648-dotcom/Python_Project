@@ -123,6 +123,8 @@ export interface BusinessProfile {
   brand_color: string;
   logo_url: string;
   store_slug: string;
+  rc_number?: string;
+  business_id?: string;
   profile_updated_at: string;
   profile_change_reason: string;
   profile_change_note: string;
@@ -163,6 +165,11 @@ export interface CurrentPlan {
   features: FeatureKey[];
   max_products: number | null;
   history_days: number | null;
+  /** Complimentary Pro: a grant from SoloBiz staff, active until complimentary_until. */
+  complimentary?: boolean;
+  complimentary_until?: string | null;
+  complimentary_days_left?: number | null;
+  complimentary_reminder?: boolean;
 }
 
 export interface Subscription {

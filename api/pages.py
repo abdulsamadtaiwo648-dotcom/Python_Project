@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from server import websites
+from server import receipt_proof, websites
 from server.database import get_db
 
 from .core import sanitize_logo_url
@@ -127,6 +127,22 @@ def website_by_path(slug: str, request: Request):
         return site_404(request)
     return render(request, "website.html", site_context(site["content"], site["user_id"], site["slug"]),
                   Cache_Control="no-cache")
+
+
+@router.get("/verify/{business_id}/{receipt_id}")
+def verify_receipt(business_id: str, receipt_id: str, request: Request, code: str = ""):
+    """Check a printed receipt. Shows whether SoloBiz issued it and whether it still matches the records."""
+    business_id = business_id.strip().upper()[:40]
+    receipt_id = receipt_id.strip()[:120]
+    code = (code or "").strip()[:80]
+    result = None
+    if code:
+        with get_db() as db:
+            result = receipt_proof.verify(db, business_id, receipt_id, code)
+    return render(request, "verify.html", {
+        "business_id": business_id, "receipt_id": receipt_id, "code": code,
+        "result": result, "checked": bool(code),
+    }, Cache_Control="no-store", X_Robots_Tag="noindex")
 
 
 @router.get("/media/{token}")

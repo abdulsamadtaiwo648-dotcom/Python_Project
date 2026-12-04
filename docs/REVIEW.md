@@ -48,7 +48,7 @@ These are **not deleted yet**. Clients with an offline queue written against the
 | Compact naira formatter, copied | `web/src/components/TrendChart.tsx:4`, `web/src/pages/Reports.tsx:128` | Keep one in `web/src/format.ts`, point both at it. |
 | WhatsApp `wa.me` link built in four places | `api/pages.py`, `server/websites.py`, `client/templates/storefront.html`, `client/templates/website.html` | Python side keeps one helper; the two HTML templates are legacy (see below). |
 | Legacy HTML still served | `client/templates/storefront.html`, `landing.html`, `privacy.html`, `website.html` (served by `api/pages.py`) | Not dead. `landing.html` is replaced by the landing redesign (task #4). Leave until that lands. |
-| `client/static/tailwind.js`, `solobiz-ui.css` | Used by `web/index.html` and the legacy 404/500 pages | Keep. |
+| `client/static/tailwind.css` (generated), `solobiz-ui.css` | Tailwind is compiled at build time (`web/`, `npm run build`); `solobiz-ui.css` is used by the React shell, landing, 404 and 500 pages | Keep. |
 
 Money helpers are otherwise in one place: `api/money.py` (`naira_text`, `parse_naira`), and `web/src/format.ts` (`money`). The week and month bounds are in `api/ledger.py` (`week_bounds`, `month_bounds`) only.
 

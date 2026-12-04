@@ -4,7 +4,24 @@ import Sheet from "./Sheet";
 import { useData } from "../data";
 import { money } from "../format";
 import { dayStamp, minEntryIso, nextTempId, todayIso } from "../offline";
-import type { Product, Sale } from "../types";
+import SelectSheet from "../ui/SelectSheet";
+import { receivingAccountToSend, receivingChoices } from "../receivingAccount";
+import type { AccountView, Product, Sale } from "../types";
+
+/** "Received into": only shown when the business has two or more active accounts. */
+export function ReceivedInto(props: { accounts: AccountView[]; value: number | null; onChange: (id: number) => void }) {
+  const { active, fallback } = receivingChoices(props.accounts);
+  if (active.length < 2) return null;
+  const current = props.value ?? fallback?.id ?? null;
+  return (
+    <div className="sb-field">
+      <SelectSheet label="Received into" placeholder="Choose an account"
+        value={current === null ? "" : String(current)}
+        options={active.map((a) => ({ value: String(a.id), label: `${a.name}${a.is_default ? " · default" : ""}` }))}
+        onChange={(v) => props.onChange(Number(v))} />
+    </div>
+  );
+}
 
 export type Status = "paid" | "partial" | "unpaid";
 
@@ -27,7 +44,8 @@ const newCheckoutId = () => (crypto.randomUUID ? crypto.randomUUID() : `co-${Dat
 
 export function NewSale(props: { products: Product[]; onClose: () => void; onDone: () => void }) {
   const { products } = props;
-  const { write } = useData();
+  const { write, accounts } = useData();
+  const [receivingId, setReceivingId] = useState<number | null>(null);
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [picking, setPicking] = useState(false);
   const [pickQuery, setPickQuery] = useState("");
@@ -128,6 +146,8 @@ export function NewSale(props: { products: Product[]; onClose: () => void; onDon
         body: {
           checkout_id: checkoutId, customer_name: customerName, payment_mode: mode, amount_paid: paidValue,
           entry_date: saleDay,
+          // Sent only when the owner has more than one account; otherwise the server uses the default.
+          account_id: receivingAccountToSend(accounts, receivingId),
           items: items.map((l, i) => ({
             checkout_line_id: `line-${i + 1}`, inventory_item_id: l.presetId, item_name: l.presetId ? undefined : l.name.trim(),
             quantity: Number(l.qty), unit_price: Number(l.price.replace(/,/g, "")), sale_type: l.bulk ? "bulk" : "unit",
@@ -277,6 +297,7 @@ export function NewSale(props: { products: Product[]; onClose: () => void; onDon
             <option>Cash</option><option>Transfer</option><option>POS</option>
           </select>
         </div>
+        <ReceivedInto accounts={accounts} value={receivingId} onChange={setReceivingId} />
         {error && <p className="sb-error" role="alert">{error}</p>}
         <div className="sb-sheet-foot">
           <p className="sale-foot-total"><span>Total</span><strong>{money(total)}</strong></p>
@@ -292,7 +313,8 @@ export function NewSale(props: { products: Product[]; onClose: () => void; onDon
 
 export function SettleDebt(props: { receipt: Receipt; onClose: () => void }) {
   const { receipt } = props;
-  const { write } = useData();
+  const { write, accounts } = useData();
+  const [receivingId, setReceivingId] = useState<number | null>(null);
   const [day, setDay] = useState(todayIso());
   const line = receipt.items.find((s) => s.total_value - s.amount_paid > 0.005)!;
   const [amount, setAmount] = useState("");
@@ -313,7 +335,8 @@ export function SettleDebt(props: { receipt: Receipt; onClose: () => void }) {
         const owing = s.total_value - s.amount_paid;
         if (owing <= 0.005 || left <= 0) continue;
         const part = Math.min(owing, left);
-        await write({ kind: "payment", method: "POST", url: `/update_payment/${s.id}`, body: { payment_amount: part, payment_date: day },
+        await write({ kind: "payment", method: "POST", url: `/update_payment/${s.id}`,
+          body: { payment_amount: part, payment_date: day, account_id: receivingAccountToSend(accounts, receivingId) },
           meta: { saleId: s.id, amount: part } });
         left -= part;
       }
@@ -349,6 +372,7 @@ export function SettleDebt(props: { receipt: Receipt; onClose: () => void }) {
           </div>
         </div>
         {error && <p className="sb-error" role="alert">{error}</p>}
+        <ReceivedInto accounts={accounts} value={receivingId} onChange={setReceivingId} />
         <div className="sb-field">
           <label htmlFor="payment-day">Date of payment</label>
           <input id="payment-day" type="date" required value={day} min={minEntryIso()} max={todayIso()} onChange={(e) => setDay(e.target.value)} />

@@ -11,13 +11,14 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="SoloBiz" />
-    <script src="/static/tailwind.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/static/solobiz-ui.css" />
   </head>
   <body>
     <div id="root"></div>
+    <!-- Tailwind is compiled at build time. It loads last, as the CDN runtime did, so its utilities win on conflicts. -->
+    <link rel="stylesheet" href="/static/tailwind.css" />
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

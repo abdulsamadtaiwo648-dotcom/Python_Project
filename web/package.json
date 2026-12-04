@@ -4,8 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "npm run build:css",
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev:css": "tailwindcss -c tailwind.config.cjs -i tailwind.input.css -o ../client/static/tailwind.css --watch",
+    "build:css": "tailwindcss -c tailwind.config.cjs -i tailwind.input.css -o ../client/static/tailwind.css --minify",
+    "build": "npm run build:css && tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "node scripts/test.mjs"
@@ -21,6 +24,7 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
     "esbuild": "^0.21.5",
+    "tailwindcss": "3.4.17",
     "typescript": "^5.9.3",
     "vite": "^5.4.21"
   }
